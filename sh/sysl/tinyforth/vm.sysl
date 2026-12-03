@@ -1,0 +1,278 @@
+module sh.sysl.tinyforth
+@no_alloc
+
+// The machine: a token-threaded inner interpreter and sectorforth's primitives, over a ROM and a RAM.
+//
+// **The built-in words sit in ROM and run in place.** Addresses below `RAM` are the ROM image, which
+// is never written; addresses from `RAM` up are the caller's RAM array, which holds everything that
+// changes. Nothing else is kept between calls, so the machine stops and resumes anywhere: `run`
+// returns when it wants a key or has a byte to show, and carries on when it is called again.
+//
+// The RAM, low addresses first (`RAM` + offset):
+//
+//     0  ip      2  sp      4  rp       6  state    8  >in     10  here    12  latest
+//    14  key    16  out    18  ntok    20  tbl     22  tib    24  #tib    26  s0
+//    28  r0     30  tibn   32  the thunk, four bytes, whose last byte is the bootstrap's loop
+//    36  kt     38  ktbl   40  rhere
+//    42  the built-in words' variables, up to `rhere`; then the user's dictionary, growing up
+//        ...    the user's token table, growing down from `tbl`
+//   tib  the terminal input buffer, `tibn` bytes
+//        the data stack, growing down from `s0`
+//    s0  the return stack, growing down from `r0`, which is the end of the RAM
+//
+// The ROM image:
+//
+//     0  the entry word's token     2  ktbl, the ROM token table's address
+//     4  the RAM's first bytes' address in ROM     6  their count
+//     8  the built-in dictionary, then the ROM token table, then the RAM's first bytes
+//
+// A cell is two bytes, low byte first. An address outside both reads as zero, and a write to the ROM
+// or outside the RAM is dropped, so no program can reach outside the machine.
+
+// The machine's memory. `build` is the image being built: while it is not empty, ROM addresses read
+// and write it instead of `rom`. A board leaves it empty.
+struct Mem
+    rom: []const u8
+    ram: []u8
+    build: []u8
+
+// The first RAM address.
+const RAM: u16 = 0x8000
+
+const V_IP: u16 = RAM
+const V_SP: u16 = RAM + 2
+const V_RP: u16 = RAM + 4
+const V_STATE: u16 = RAM + 6
+const V_IN: u16 = RAM + 8
+const V_HERE: u16 = RAM + 10
+const V_LATEST: u16 = RAM + 12
+// The key the host has handed over, or `NO_KEY`.
+const V_KEY: u16 = RAM + 14
+// The byte `emit` sent, for the host to show.
+const V_OUT: u16 = RAM + 16
+// The token the next definition gets.
+const V_NTOK: u16 = RAM + 18
+// The top of the RAM token table: token `t` (from `kt` up) has the cell at `tbl - 2 * (t - kt + 1)`.
+const V_TBL: u16 = RAM + 20
+const V_TIB: u16 = RAM + 22
+// The length of the line in the input buffer, or `NO_LINE` while the bootstrap is reading one.
+const V_NTIB: u16 = RAM + 24
+const V_S0: u16 = RAM + 26
+const V_R0: u16 = RAM + 28
+const V_TIBN: u16 = RAM + 30
+const V_THUNK: u16 = RAM + 32
+// The thunk's last byte holds the bootstrap interpreter's token; `ip` pointing at it is the loop.
+const LOOP: u16 = RAM + 35
+// The first token whose table cell is in RAM; the ones below it are in the ROM table at `ktbl`.
+const V_KT: u16 = RAM + 36
+const V_KTBL: u16 = RAM + 38
+// The next free byte for a built-in word's variable.
+const V_RHERE: u16 = RAM + 40
+const RAM_VARS: u16 = RAM + 42
+
+// The ROM image's header.
+const I_ENTRY: u16 = 0
+const I_KTBL: u16 = 2
+const I_INIT: u16 = 4
+const I_INITLEN: u16 = 6
+const ROM_DICT: u16 = 8
+
+const NO_KEY: u16 = 0xFFFF
+const NO_LINE: u16 = 0xFFFF
+
+// The tokens below `FIRST` are the primitives, in this order; the rest are definitions.
+const T_EXIT: u8 = 0
+const T_FETCH: u8 = 1
+const T_STORE: u8 = 2
+const T_SPFETCH: u8 = 3
+const T_RPFETCH: u8 = 4
+const T_ZEROEQ: u8 = 5
+const T_PLUS: u8 = 6
+const T_NAND: u8 = 7
+const T_KEY: u8 = 8
+const T_EMIT: u8 = 9
+const T_TIB: u8 = 10
+const T_STATE: u8 = 11
+const T_IN: u8 = 12
+const T_HERE: u8 = 13
+const T_LATEST: u8 = 14
+const T_COLON: u8 = 15
+const T_SEMI: u8 = 16
+const T_INTERP: u8 = 17
+const FIRST: u8 = 18
+// A call to a definition with no token of its own: the two bytes after it are its body's address.
+const ESC: u8 = 255
+
+// Header flags, in the byte after the link.
+const F_IMMEDIATE: u8 = 0x80
+const F_HIDDEN: u8 = 0x40
+const LENMASK: u8 = 0x1F
+
+// Why `run` returned.
+const R_KEY: u8 = 1
+const R_EMIT: u8 = 2
+// A bootstrap token (`:`, `;` or the bootstrap interpreter's loop) is next, and its token is in
+// `out`: `run_bootstrap` runs it. A machine booted from an image never answers this.
+const R_BOOT: u8 = 3
+
+// A byte of memory.
+rd8(m: *Mem, a: u16) -> u8
+    if a >= RAM
+        val i = usize(a - RAM)
+
+        return if i < m.ram.len then m.ram[i] else 0
+
+    val i = usize(a)
+
+    if m.build.len > 0 then return if i < m.build.len then m.build[i] else 0
+
+    if i < m.rom.len then m.rom[i] else 0
+end rd8
+
+wr8(m: *Mem, a: u16, v: u8)
+    if a >= RAM
+        val i = usize(a - RAM)
+
+        if i < m.ram.len then m.ram[i] = v
+    else if usize(a) < m.build.len
+        m.build[usize(a)] = v
+
+// A cell of memory.
+rd(m: *Mem, a: u16) -> u16 = u16(rd8(m, a)) | u16(rd8(m, a +% 1)) << 8
+
+wr(m: *Mem, a: u16, v: u16)
+    wr8(m, a, u8(v & 0xFF))
+    wr8(m, a +% 1, u8(v >> 8))
+
+// The data stack.
+push(m: *Mem, v: u16)
+    val sp = rd(m, V_SP) -% 2
+
+    wr(m, V_SP, sp)
+    wr(m, sp, v)
+
+pop(m: *Mem) -> u16
+    val sp = rd(m, V_SP)
+
+    wr(m, V_SP, sp +% 2)
+    rd(m, sp)
+
+// The return stack.
+rpush(m: *Mem, v: u16)
+    val rp = rd(m, V_RP) -% 2
+
+    wr(m, V_RP, rp)
+    wr(m, rp, v)
+
+rpop(m: *Mem) -> u16
+    val rp = rd(m, V_RP)
+
+    wr(m, V_RP, rp +% 2)
+    rd(m, rp)
+
+// The table cell that holds token `t`'s body address: in the ROM table for a built-in word, in the
+// RAM table for one the user defined.
+entry(m: *Mem, t: u8) -> u16
+    val kt = rd(m, V_KT)
+
+    if u16(t) < kt then rd(m, V_KTBL) +% 2 * (u16(t) - u16(FIRST)) else rd(m, V_TBL) -% 2 * (u16(t) + 1 - kt)
+
+// Hand the machine the key it asked for.
+give_key(m: *Mem, c: u8) = wr(m, V_KEY, u16(c))
+
+// The byte the machine sent with `emit`.
+emitted(m: *Mem) -> u8 = rd8(m, V_OUT)
+
+// The data stack's depth, in cells.
+depth(m: *Mem) -> u16 = (rd(m, V_S0) -% rd(m, V_SP)) / 2
+
+// The input buffer and the stacks at the top of the RAM, the stacks empty and no line read:
+// `tib_bytes` of input buffer, `ds_cells` of data stack and `rs_cells` of return stack.
+layout(m: *Mem, tib_bytes: u16, ds_cells: u16, rs_cells: u16)
+    val r0 = RAM + u16(m.ram.len)
+    val s0 = r0 - 2 * rs_cells
+    val tib = s0 - 2 * ds_cells - tib_bytes
+
+    wr(m, V_R0, r0)
+    wr(m, V_S0, s0)
+    wr(m, V_TIB, tib)
+    wr(m, V_TBL, tib)
+    wr(m, V_TIBN, tib_bytes)
+    wr(m, V_SP, s0)
+    wr(m, V_RP, r0)
+    wr(m, V_KEY, NO_KEY)
+    wr(m, V_NTIB, 0)
+    wr(m, V_IN, 0)
+    wr(m, V_STATE, 0)
+end layout
+
+// Start the machine from its ROM image: the RAM's first bytes copied from the image, the stacks and
+// input buffer laid out (see `layout`; the RAM is at most 32766 bytes), and the entry word running.
+boot(m: *Mem, tib_bytes: u16, ds_cells: u16, rs_cells: u16)
+    for i in 0..<m.ram.len do m.ram[i] = 0
+
+    val init = rd(m, I_INIT)
+    val n = rd(m, I_INITLEN)
+
+    for i in 0..<n do wr8(m, RAM + i, rd8(m, init + i))
+
+    layout(m, tib_bytes, ds_cells, rs_cells)
+    wr8(m, V_THUNK + 2, u8(rd(m, I_ENTRY)))
+    wr(m, V_IP, V_THUNK + 2)
+end boot
+
+// Run until the machine wants a key (`R_KEY`: hand it one with `give_key` and call again), has sent
+// a byte (`R_EMIT`: read it with `emitted` and call again), or reaches a bootstrap token (`R_BOOT`).
+//
+// The bootstrap's three tokens return rather than being run here, so a program that boots from an
+// image links none of the bootstrap.
+run(m: *Mem) -> u8
+    loop
+        val ip = rd(m, V_IP)
+        val t = rd8(m, ip)
+
+        wr(m, V_IP, ip +% 1)
+
+        t match
+            T_EXIT -> wr(m, V_IP, rpop(m))
+            T_FETCH -> push(m, rd(m, pop(m)))
+            T_STORE ->
+                val a = pop(m)
+
+                wr(m, a, pop(m))
+            T_SPFETCH -> push(m, rd(m, V_SP))
+            T_RPFETCH -> push(m, rd(m, V_RP))
+            T_ZEROEQ -> push(m, if pop(m) == 0 then 0xFFFF else 0)
+            T_PLUS -> push(m, pop(m) +% pop(m))
+            T_NAND -> push(m, ~(pop(m) & pop(m)))
+            T_KEY ->
+                val k = rd(m, V_KEY)
+
+                if k == NO_KEY
+                    wr(m, V_IP, ip)
+                    return R_KEY
+
+                wr(m, V_KEY, NO_KEY)
+                push(m, k)
+            T_EMIT ->
+                wr8(m, V_OUT, u8(pop(m) & 0xFF))
+                return R_EMIT
+            T_TIB -> push(m, rd(m, V_TIB))
+            T_STATE -> push(m, V_STATE)
+            T_IN -> push(m, V_IN)
+            T_HERE -> push(m, V_HERE)
+            T_LATEST -> push(m, V_LATEST)
+            T_COLON | T_SEMI | T_INTERP ->
+                wr8(m, V_OUT, t)
+                return R_BOOT
+            _ ->
+                val at = rd(m, V_IP)
+
+                if t == ESC
+                    rpush(m, at +% 2)
+                    wr(m, V_IP, rd(m, at))
+                else
+                    rpush(m, at)
+                    wr(m, V_IP, rd(m, entry(m, t)))
+    end loop
+end run

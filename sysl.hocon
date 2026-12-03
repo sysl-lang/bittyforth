@@ -1,0 +1,17 @@
+// tinyforth -- a 1970s-style Forth in a few K: sectorforth's eight primitives and its bootstrap,
+// ported to sysl, with everything else written in Forth.
+//
+// - `sh.sysl.tinyforth` -- the core: one byte array, the inner interpreter, the primitives and the
+//   bootstrap interpreter. It is `@no_alloc` and declares no capability, so a board links it alone.
+// - `examples/tinyforth.sysl` -- the Mac terminal program, through `sysl-lang/repl`'s editor over
+//   caller-owned storage. It allocates nothing either.
+
+package {
+  name    = "tinyforth"
+  version = "0.1.0"
+  sysl    = "0.14.10"
+}
+
+dependencies {
+  repl { git = "github.com/sysl-lang/repl", version = "0.1.1" }
+}

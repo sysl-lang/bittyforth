@@ -1,0 +1,285 @@
+module sh.sysl.tinyforth
+@no_alloc
+
+// The bootstrap: sectorforth's outer interpreter, ported. It reads a line, parses a word, finds it
+// and runs or compiles it, and it knows `:` and `;`. It knows no numbers, as sectorforth does not.
+//
+// It exists only to compile the Forth source of the real outer interpreter (`forth/kernel.fs`),
+// which then takes over for good, and to write the ROM image of the result. A machine booted from
+// that image never reaches any of this, and a program that only boots one links none of it.
+
+// The primitives' names, in token order, with `;` the only immediate one.
+const NAMES: string = "exit @ ! sp@ rp@ 0= + nand key emit tib state >in here latest : ;"
+
+// An empty machine for building an image in `m.build`: the primitives' headers, and the bootstrap
+// interpreter about to read its first line.
+cold(m: *Mem, tib_bytes: u16, ds_cells: u16, rs_cells: u16)
+    for i in 0..<m.build.len do m.build[i] = 0
+    for i in 0..<m.ram.len do m.ram[i] = 0
+
+    layout(m, tib_bytes, ds_cells, rs_cells)
+    wr(m, V_HERE, ROM_DICT)
+    wr(m, V_NTOK, u16(FIRST))
+    wr(m, V_KT, u16(FIRST))
+    wr(m, V_RHERE, RAM_VARS)
+    wr(m, V_NTIB, NO_LINE)
+    wr8(m, LOOP, T_INTERP)
+    wr(m, V_IP, LOOP)
+
+    val names = NAMES.bytes
+    var t: u8 = 0
+    var i: usize = 0
+
+    while i < names.len
+        val from = i
+
+        while i < names.len && names[i] != 32 do i += 1
+
+        val n = u16(i - from)
+        val h = rd(m, V_HERE)
+
+        wr(m, h, rd(m, V_LATEST))
+        wr(m, V_LATEST, h)
+        wr8(m, h + 2, u8(n) | (if t == T_SEMI then F_IMMEDIATE else 0))
+
+        for k in 0..<n do wr8(m, h + 3 + k, names[from + usize(k)])
+
+        wr8(m, h + 3 + n, t)
+        wr(m, V_HERE, h + 4 + n)
+        t += 1
+        i += 1
+end cold
+
+// `run`, with the bootstrap's tokens run here: until the machine wants a key or has sent a byte.
+run_bootstrap(m: *Mem) -> u8
+    loop
+        val r = run(m)
+
+        if r != R_BOOT then return r
+
+        rd8(m, V_OUT) match
+            T_COLON -> colon(m)
+            T_SEMI -> semicolon(m)
+            _ ->
+                val s = interpret(m)
+
+                if s != 0 then return s
+
+// The next word on the line: its address, with `>in` moved past it, or 0 when the line has no more.
+token(m: *Mem) -> u16
+    val tib = rd(m, V_TIB)
+    val n = rd(m, V_NTIB)
+    var i = rd(m, V_IN)
+
+    while i < n && rd8(m, tib + i) <= 32 do i += 1
+
+    if i >= n then return 0
+
+    val from = i
+
+    while i < n && rd8(m, tib + i) > 32 do i += 1
+
+    wr(m, V_IN, i)
+    tib + from
+end token
+
+// The visible header named by the `n` bytes at `a`, or 0.
+find(m: *Mem, a: u16, n: u16) -> u16
+    var h = rd(m, V_LATEST)
+
+    while h != 0
+        val f = rd8(m, h + 2)
+
+        if f & F_HIDDEN == 0 && u16(f & LENMASK) == n
+            var k: u16 = 0
+
+            while k < n && rd8(m, h + 3 + k) == rd8(m, a + k) do k += 1
+
+            if k == n then return h
+
+        h = rd(m, h)
+
+    0
+end find
+
+// The visible header named `name`, or 0.
+lookup(m: *Mem, name: []const u8) -> u16
+    var h = rd(m, V_LATEST)
+
+    while h != 0
+        val f = rd8(m, h + 2)
+
+        if f & F_HIDDEN == 0 && usize(f & LENMASK) == name.len
+            var k: usize = 0
+
+            while k < name.len && rd8(m, h + 3 + u16(k)) == name[k] do k += 1
+
+            if k == name.len then return h
+
+        h = rd(m, h)
+
+    0
+end lookup
+
+// What `h` runs as: its token, or its body's address when it has none.
+xt_of(m: *Mem, h: u16) -> u16
+    val at = h + 3 + u16(rd8(m, h + 2) & LENMASK)
+    val t = rd8(m, at)
+
+    if t == ESC then at + 1 else u16(t)
+
+// Compile a call to `xt` at `here`.
+compile(m: *Mem, xt: u16)
+    val h = rd(m, V_HERE)
+
+    if xt < 256
+        wr8(m, h, u8(xt))
+        wr(m, V_HERE, h + 1)
+    else
+        wr8(m, h, ESC)
+        wr(m, h + 1, xt)
+        wr(m, V_HERE, h + 3)
+
+// Sectorforth's `:`: a hidden header for the next word, a token for it while there are tokens left,
+// and compilation on.
+colon(m: *Mem)
+    val a = token(m)
+
+    if a == 0 then return
+
+    val n = rd(m, V_TIB) + rd(m, V_IN) - a
+    val h = rd(m, V_HERE)
+
+    wr(m, h, rd(m, V_LATEST))
+    wr(m, V_LATEST, h)
+    wr8(m, h + 2, u8(n) | F_HIDDEN)
+
+    for k in 0..<n do wr8(m, h + 3 + k, rd8(m, a + k))
+
+    val body = h + 4 + n
+    val t = rd(m, V_NTOK)
+
+    if t < u16(ESC)
+        wr8(m, h + 3 + n, u8(t))
+        wr(m, entry(m, u8(t)), body)
+        wr(m, V_NTOK, t + 1)
+    else
+        wr8(m, h + 3 + n, ESC)
+
+    wr(m, V_HERE, body)
+    wr(m, V_STATE, 1)
+end colon
+
+// Sectorforth's `;`: `exit`, the definition shown, and compilation off.
+semicolon(m: *Mem)
+    compile(m, u16(T_EXIT))
+
+    val h = rd(m, V_LATEST)
+
+    wr8(m, h + 2, rd8(m, h + 2) & ~F_HIDDEN)
+    wr(m, V_STATE, 0)
+
+// One step of the bootstrap interpreter: take one key of a line being read, or run or compile one
+// word. It leaves `ip` on the loop byte, so the next token fetched is this step again.
+interpret(m: *Mem) -> u8
+    wr(m, V_IP, LOOP)
+
+    if rd(m, V_NTIB) == NO_LINE
+        val k = rd(m, V_KEY)
+
+        if k == NO_KEY then return R_KEY
+
+        wr(m, V_KEY, NO_KEY)
+
+        val n = rd(m, V_IN)
+
+        if k == 10 || k == 13
+            wr(m, V_NTIB, n)
+            wr(m, V_IN, 0)
+        else if n < rd(m, V_TIBN)
+            wr8(m, rd(m, V_TIB) + n, u8(k))
+            wr(m, V_IN, n + 1)
+
+        return 0
+    end if
+
+    val a = token(m)
+
+    if a == 0
+        wr(m, V_NTIB, NO_LINE)
+        wr(m, V_IN, 0)
+        return 0
+
+    val h = find(m, a, rd(m, V_TIB) + rd(m, V_IN) - a)
+
+    if h == 0
+        // Sectorforth's error: both stacks and the line dropped, interpretation state, and a mark.
+        wr(m, V_SP, rd(m, V_S0))
+        wr(m, V_RP, rd(m, V_R0))
+        wr(m, V_STATE, 0)
+        wr(m, V_NTIB, NO_LINE)
+        wr(m, V_IN, 0)
+        wr8(m, V_OUT, 63)
+        return R_EMIT
+    end if
+
+    val xt = xt_of(m, h)
+
+    if rd8(m, h + 2) & F_IMMEDIATE == 0 && rd(m, V_STATE) != 0
+        compile(m, xt)
+    else if xt < 256
+        wr8(m, V_THUNK + 2, u8(xt))
+        wr(m, V_IP, V_THUNK + 2)
+    else
+        wr8(m, V_THUNK, ESC)
+        wr(m, V_THUNK + 1, xt)
+        wr(m, V_IP, V_THUNK)
+
+    0
+end interpret
+
+// Write the ROM image of the machine built in `m.build` into `out`, starting at the word named
+// `entry`, and answer its length, or 0 when `out` is too small or there is no such word.
+//
+// The image is the built dictionary, the token table moved after it into ROM, and the RAM's first
+// bytes -- the registers and the built-in words' variables -- with the user's dictionary starting
+// at `rhere` and every token so far a ROM one.
+image(m: *Mem, entry_name: []const u8, out: []u8) -> usize
+    val h = lookup(m, entry_name)
+
+    if h == 0 then return 0
+
+    val here = rd(m, V_HERE)
+    val ntok = rd(m, V_NTOK)
+    val ktbl = here
+    val init = ktbl + 2 * (ntok - u16(FIRST))
+    val vars = rd(m, V_RHERE) - RAM
+    val size = usize(init + vars)
+
+    if size > out.len then return 0
+
+    for i in 0..<usize(here) do out[i] = m.build[i]
+
+    for t in u16(FIRST)..<ntok
+        val body = rd(m, entry(m, u8(t)))
+        val at = usize(ktbl + 2 * (t - u16(FIRST)))
+
+        out[at] = u8(body & 0xFF)
+        out[at + 1] = u8(body >> 8)
+
+    for i in 0..<usize(vars) do out[usize(init) + i] = m.ram[i]
+
+    put(out, usize(init + V_HERE - RAM), rd(m, V_RHERE))
+    put(out, usize(init + V_KT - RAM), ntok)
+    put(out, usize(init + V_KTBL - RAM), ktbl)
+    put(out, usize(init + V_STATE - RAM), 0)
+    put(out, usize(I_ENTRY), xt_of(m, h))
+    put(out, usize(I_KTBL), ktbl)
+    put(out, usize(I_INIT), init)
+    put(out, usize(I_INITLEN), vars)
+    size
+end image
+
+private put(out: []u8, at: usize, v: u16)
+    out[at] = u8(v & 0xFF)
+    out[at + 1] = u8(v >> 8)
