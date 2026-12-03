@@ -8,8 +8,9 @@
 // Ctrl-D on an empty line leaves the prompt.
 
 import sh.sysl.bittyforth.IMAGE
-import sh.sysl.bittyforth.host.{DEFAULT_SIZES, census, word_bytes, KERNEL, Machine, answer, build_image, eval_line, machine}
+import sh.sysl.bittyforth.host.{DEFAULT_SIZES, census, token_of, word_bytes, KERNEL, Machine, answer, build_image, eval_line, machine}
 import sh.sysl.repl.host.{config, home_file, repl}
+import sysl.buf.{Buf, buf}
 import sysl.fs.{read_bytes, write_bytes}
 import sysl.io.{read_all, stdin}
 import sysl.posix.tty.is_tty
@@ -56,6 +57,31 @@ main(args: []string)
             print(f"  $w $n")
 
         print(f"the sixteen hot words take $hot bytes of ROM")
+
+        // The constants: each number word's uses and ROM bytes, and every literal compiled, counted.
+        for w in ["-1", "0", "1", "2", "4", "6", "8", "255", "bl", "10", "16", "32"]
+            val t = token_of(IMAGE, w.bytes)
+            val n = if t < 256 then c.token_uses[usize(t)] else 0
+
+            print(f"  word $w: $n uses, ${word_bytes(IMAGE, w.bytes)} bytes")
+
+        var seen: Buf[u16] = buf()
+
+        for v in c.literals
+            var known = false
+
+            for s in seen[..]
+                if s == v then known = true
+
+            if !known
+                seen.push(v)
+
+                var n: usize = 0
+
+                for x in c.literals
+                    if x == v then n += 1
+
+                print(f"  literal ${i16.wrap(v)}: $n")
         return
     end if
 

@@ -116,6 +116,9 @@ struct Census
     table_bytes: usize
     init_bytes: usize
     total: usize
+    // How many times each token is referenced, and the value of every literal compiled.
+    token_uses: []usize
+    literals: []const u16
 
 // Take the census of the image `rom`.
 census(rom: []const u8) -> Census
@@ -132,7 +135,10 @@ census(rom: []const u8) -> Census
 
     val heads = found[..]
 
-    var c = Census(heads.len, 0, 0, 0, 0, 0, 0, 0, 0, usize(init - ktbl), usize(rd(&m, I_INITLEN)), rom.len)
+    val uses: []usize = [0; 256]
+    var literals: Buf[u16] = buf()
+    var c = Census(heads.len, 0, 0, 0, 0, 0, 0, 0, 0, usize(init - ktbl), usize(rd(&m, I_INITLEN)), rom.len,
+                   uses, literals[..])
     var lit: u16 = 256
     var branches: Buf[u16] = buf()
     var dotq: u16 = 256
@@ -168,6 +174,8 @@ census(rom: []const u8) -> Census
 
             p += 1
 
+            uses[usize(t)] += 1
+
             if t == ESC
                 c.escaped += 1
                 c.word_refs += 1
@@ -179,6 +187,7 @@ census(rom: []const u8) -> Census
 
             if u16(t) == lit
                 c.cells += 1
+                literals.push(rd(&m, p))
                 p += 2
             else if u16(t) == dotq
                 val n = rd8(&m, p)
@@ -188,6 +197,8 @@ census(rom: []const u8) -> Census
             else if u16(t) == tick
                 val r = rd8(&m, p)
 
+                uses[usize(r)] += 1
+
                 if r < FIRST then c.prim_refs += 1 else c.word_refs += 1
 
                 p += 1
@@ -196,8 +207,26 @@ census(rom: []const u8) -> Census
                     if u16(t) == b
                         c.cells += 1
                         p += 2
+
+    c.literals = literals[..]
     c
 end census
+
+// The token of the visible definition or primitive `name` in `rom`, or 256 when there is none.
+token_of(rom: []const u8, name: []const u8) -> u16
+    val none: []u8 = [0; 0]
+    var m = Mem(rom, none, none)
+    var h = rd(&m, rd(&m, I_INIT) + 12)
+
+    while h != 0
+        val len = usize(rd8(&m, h + 2) & LENMASK)
+
+        if rom[usize(h) + 3..<usize(h) + 3 + len] == name then return xt_of(&m, h)
+
+        h = rd(&m, h)
+
+    256
+end token_of
 
 // The ROM bytes the definition `name` takes in `rom`: its header, its body and its table cell, or 0
 // when there is no such definition.
