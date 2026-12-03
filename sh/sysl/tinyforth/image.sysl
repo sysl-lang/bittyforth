@@ -1,0 +1,6 @@
+module sh.sysl.tinyforth
+@no_alloc
+
+// The ROM image of the built-in words: `kernel.fs` compiled by the bootstrap, as `tinyforth --image`
+// writes it. A board boots from it with `boot` and never needs the source or the bootstrap.
+val IMAGE: []const u8 = embed("image.bin")

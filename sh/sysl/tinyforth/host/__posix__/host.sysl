@@ -1,0 +1,108 @@
+module sh.sysl.tinyforth.host
+
+import sh.sysl.repl.{Done, Out, Outcome}
+import sh.sysl.tinyforth.{IMAGE, Mem, R_EMIT, R_KEY, boot, cold, emitted, give_key, image, run,
+                          run_bootstrap}
+import sysl.buf.{Buf, buf}
+
+// The host's side of tinyforth: building the ROM image from the Forth source, and a machine booted
+// from it that a REPL or a script feeds a line at a time. The core knows none of this.
+
+// The Forth source of the built-in words.
+val KERNEL: []const u8 = embed("../../kernel.fs")
+
+// The sizes a machine is booted with: the RAM in bytes, the input buffer in bytes, and each stack in
+// cells.
+struct Sizes
+    ram: usize
+    tib: u16
+    ds: u16
+    rs: u16
+
+// The sizes the terminal program uses.
+val DEFAULT_SIZES: Sizes = Sizes(2048, 80, 32, 32)
+
+// A machine, and whether it is still building (so the bootstrap's tokens are run).
+struct Machine
+    mem: Mem
+    building: bool
+
+// Run `mc` with `input` as its keyboard until it wants a key that `input` does not have, adding
+// what it sends to `out`.
+feed(mc: *Machine, input: []const u8, out: *Buf[u8])
+    var i: usize = 0
+
+    loop
+        val r = if mc.building then run_bootstrap(&mc.mem) else run(&mc.mem)
+
+        if r == R_EMIT
+            out.push(emitted(&mc.mem))
+        else if r == R_KEY && i < input.len
+            give_key(&mc.mem, input[i])
+            i += 1
+        else
+            return
+end feed
+
+// A machine booted from the ROM image, waiting at its first prompt.
+machine(s: Sizes) -> Machine = machine_of(IMAGE, s)
+
+// A machine booted from the ROM image `rom`, waiting at its first prompt.
+machine_of(rom: []const u8, s: Sizes) -> Machine
+    val ram: []u8 = [0; s.ram]
+    val none: []u8 = [0; 0]
+    var mc = Machine(Mem(rom, ram, none), false)
+    var out: Buf[u8] = buf()
+
+    boot(&mc.mem, s.tib, s.ds, s.rs)
+    feed(&mc, "".bytes, &out)
+    mc
+end machine_of
+
+// What the machine answers to `input`.
+answer(mc: *Machine, input: []const u8) -> []const u8
+    var out: Buf[u8] = buf()
+
+    feed(mc, input, &out)
+    out[..]
+
+// An image built from Forth source, and what the source said while it was read.
+struct Built
+    image: []const u8
+    said: []const u8
+
+// The ROM image built from `source`, empty when the source said anything but ` ok` while it was
+// read -- a word it did not know, or a fault.
+build_image(source: []const u8) -> Built
+    val ram: []u8 = [0; 8192]
+    val rom: []u8 = [0; 32768]
+    var mc = Machine(Mem("".bytes, ram, rom), true)
+    var out: Buf[u8] = buf()
+
+    cold(&mc.mem, 128, 64, 64)
+    feed(&mc, source, &out)
+
+    val said = out[..]
+    var i: usize = 0
+
+    while i + 4 <= said.len && said[i] == 32 && said[i + 1] == 111 && said[i + 2] == 107 && said[i + 3] == 10
+        i += 4
+
+    if i != said.len then return Built("".bytes, said)
+
+    val img: []u8 = [0; 32768]
+    val n = image(&mc.mem, "quit".bytes, img)
+
+    Built(img[0..<n], said)
+end build_image
+
+// What the machine says to one line from the REPL: the line and its end handed over as keys, and
+// everything sent until it wants the next one.
+eval_line(mc: *Machine, line: string, out: *Out) -> Outcome
+    var said: Buf[u8] = buf()
+
+    feed(mc, line.bytes, &said)
+    feed(mc, "\n".bytes, &said)
+    out.write(said[..])
+    Done
+end eval_line

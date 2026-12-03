@@ -1,0 +1,58 @@
+// tinyforth at the terminal, or Forth source run from files or standard input.
+//
+//     tinyforth                 at a terminal: the prompt, with line editing and history
+//     tinyforth file.fs ...     interpret each file in turn, then end
+//     tinyforth < file.fs       interpret standard input to its end
+//     tinyforth --image FILE    build the ROM image from the Forth source and write it to FILE
+//
+// Ctrl-D on an empty line leaves the prompt.
+
+import sh.sysl.tinyforth.host.{DEFAULT_SIZES, KERNEL, Machine, answer, build_image, eval_line, machine}
+import sh.sysl.repl.host.{config, home_file, repl}
+import sysl.fs.{read_bytes, write_bytes}
+import sysl.io.{read_all, stdin}
+import sysl.posix.tty.is_tty
+
+var mc: Machine
+
+main(args: []string)
+    if args.len == 3 && args[1] == "--image"
+        val built = build_image(KERNEL)
+        val img = built.image
+
+        if img.len == 0
+            putbytes(built.said)
+            print("tinyforth: the Forth source did not build")
+            exit(1)
+
+        write_bytes(args[2], img) match
+            Ok(_) -> print(f"tinyforth: ${img.len} bytes")
+            Err(e) ->
+                print(f"tinyforth: cannot write ${args[2]}: $e")
+                exit(1)
+        return
+    end if
+
+    mc = machine(DEFAULT_SIZES)
+
+    if args.len < 2
+        if is_tty(0)
+            var c = config("")
+
+            c.history_file = home_file(".tinyforth_history")
+            print("tinyforth -- Ctrl-D to leave")
+            repl(c, (line, out) -> eval_line(&mc, line, out))
+        else
+            var input = stdin()
+
+            putbytes(answer(&mc, read_all(&input).view()))
+
+        return
+
+    for i in 1..<args.len
+        read_bytes(args[i]) match
+            Ok(text) -> putbytes(answer(&mc, text))
+            Err(e) ->
+                print(f"tinyforth: cannot read ${args[i]}: $e")
+                exit(1)
+end main
