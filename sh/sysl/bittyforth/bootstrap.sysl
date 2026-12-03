@@ -1,4 +1,4 @@
-module sh.sysl.tinyforth
+module sh.sysl.bittyforth
 @no_alloc
 
 // The bootstrap: sectorforth's outer interpreter, ported. It reads a line, parses a word, finds it

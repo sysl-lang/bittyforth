@@ -19,7 +19,7 @@
 : #tib >in 8 + 8 + ;
 : \ #tib @ >in ! ; immediate
 
-\ tinyforth's built-in words, compiled into its ROM image.
+\ bittyforth's built-in words, compiled into its ROM image.
 \
 \ Part one is read by the bootstrap interpreter, sectorforth's, which knows
 \ no numbers: every constant is built from the words above. It ends by
@@ -114,7 +114,7 @@
 \ The dictionary.
 : same begin dup while >r over c@ over c@ = 0= if r> drop 2drop 0 exit then
   1+ swap 1+ r> 1- repeat drop 2drop -1 ;
-: name= 2 + count lit [ bl 2* 1- , ] and rot over = if same else 2drop drop 0 then ;
+: name= 2 + count lit [ bl 2* 2* 1- , ] and rot over = if same else 2drop drop 0 then ;
 : find latest @ begin dup while >r 2dup r@ name= if r> exit then r> @ repeat ;
 : >xt 2 + count lit [ bl 1- , ] and + dup c@ dup 255 = if drop 1+ else nip then ;
 : immediate? 2 + c@ lit [ 8 2* 2* 2* 2* , ] and ;
@@ -139,7 +139,10 @@
   r> here +! ; immediate
 : abort s0 @ sp! 'quit @ execute ;
 : undefined type ."  ?" cr abort ;
-: ?stack sp@ tib tibn @ + dup >r - s0 @ r> - u> if ." stack?" cr abort then ;
+\ The interpreter's own words need about twelve cells below the user's, so
+\ the stack counts as overflowed twelve cells before its end.
+: ?stack sp@ tib tibn @ + lit [ 8 8 8 + + , ] + dup >r - s0 @ r> - u>
+  if ." stack?" cr abort then ;
 : ?full here @ tibn @ + ntok @ entry u> if ." full" cr abort then ;
 : interpret begin name dup while find ?dup
   if nip nip dup >xt swap immediate? state @ 0= or if execute else compile, then
@@ -152,7 +155,7 @@
   state @ 0= if ."  ok" cr then again ;
 
 \ Defining words.
-: header here @ latest @ , latest ! dup c, here @ swap dup >r cmove r> here +!
+: header ?full here @ latest @ , latest ! dup c, here @ swap dup >r cmove r> here +!
   ntok @ dup 255 u< if dup c, here @ swap entry ! 1 ntok +! else c, then ;
 : hide latest @ 2 + dup c@ lit [ bl 2* , ] or swap c! ;
 : reveal latest @ 2 + dup c@ lit [ bl 2* invert , ] and swap c! ;

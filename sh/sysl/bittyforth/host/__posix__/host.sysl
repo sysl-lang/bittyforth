@@ -1,11 +1,11 @@
-module sh.sysl.tinyforth.host
+module sh.sysl.bittyforth.host
 
 import sh.sysl.repl.{Done, Out, Outcome}
-import sh.sysl.tinyforth.{IMAGE, Mem, R_EMIT, R_KEY, boot, cold, emitted, give_key, image, run,
+import sh.sysl.bittyforth.{IMAGE, Mem, R_EMIT, R_KEY, boot, cold, emitted, give_key, image, run,
                           run_bootstrap}
 import sysl.buf.{Buf, buf}
 
-// The host's side of tinyforth: building the ROM image from the Forth source, and a machine booted
+// The host's side of bittyforth: building the ROM image from the Forth source, and a machine booted
 // from it that a REPL or a script feeds a line at a time. The core knows none of this.
 
 // The Forth source of the built-in words.

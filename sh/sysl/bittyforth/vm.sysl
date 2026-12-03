@@ -1,4 +1,4 @@
-module sh.sysl.tinyforth
+module sh.sysl.bittyforth
 @no_alloc
 
 // The machine: a token-threaded inner interpreter and sectorforth's primitives, over a ROM and a RAM.

@@ -1,13 +1,15 @@
-// tinyforth -- a 1970s-style Forth in a few K: sectorforth's eight primitives and its bootstrap,
-// ported to sysl, with everything else written in Forth.
+// bittyforth -- a 1970s-style Forth in a few K of ROM: sectorforth's primitives and bootstrap, ported
+// to sysl, with every other built-in word written in Forth and run in place from ROM.
 //
-// - `sh.sysl.tinyforth` -- the core: one byte array, the inner interpreter, the primitives and the
-//   bootstrap interpreter. It is `@no_alloc` and declares no capability, so a board links it alone.
-// - `examples/tinyforth.sysl` -- the Mac terminal program, through `sysl-lang/repl`'s editor over
-//   caller-owned storage. It allocates nothing either.
+// - `sh.sysl.bittyforth` -- the core: the inner interpreter and the primitives over a ROM image and a
+//   RAM array, the bootstrap that builds the image, and the image itself. It is `@no_alloc` and
+//   declares no capability, so a board links it alone.
+// - `sh.sysl.bittyforth.host` -- building the image from `kernel.fs`, and a machine fed a line at a
+//   time, for the terminal program and the tests.
+// - `examples/bittyforth.sysl` -- the Mac terminal program, through `sysl-lang/repl`.
 
 package {
-  name    = "tinyforth"
+  name    = "bittyforth"
   version = "0.1.0"
   sysl    = "0.14.10"
 }

@@ -1,0 +1,236 @@
+module sh.sysl.bittyforth
+@tests
+
+// The inner interpreter and every primitive, on hand-built threads. A thread ends with `key`, which
+// with no key handed over returns from `run` and leaves `ip` on itself, so it is a halt.
+
+var ram_store: [512]u8 = [0; 512]
+var rom_store: [16]u8 = [0; 16]
+var build_store: [16]u8 = [0; 16]
+
+// Where a test's thread goes.
+const CODE: u16 = RAM + 100
+
+// A machine with empty stacks over a 512-byte RAM and a 16-byte ROM, and no image being built.
+fresh() -> Mem
+    var m = Mem(rom_store[..], ram_store[..], build_store[0..<0])
+
+    layout(&m, 32, 16, 16)
+    m
+end fresh
+
+// Run `code` from `CODE` to its halt; answer why `run` returned.
+go(m: *Mem, code: []const u8) -> u8
+    for i in 0..<code.len do wr8(m, CODE + u16(i), code[i])
+
+    wr(m, V_IP, CODE)
+    run(m)
+
+@test("layout puts the return stack at the RAM's end, then the data stack, then the input buffer")
+layout_places_the_stacks()
+    var m = fresh()
+
+    assert(rd(&m, V_R0) == RAM + 512)
+    assert(rd(&m, V_S0) == RAM + 512 - 32)
+    assert(rd(&m, V_TIB) == RAM + 512 - 32 - 32 - 32)
+    assert(rd(&m, V_TBL) == rd(&m, V_TIB))
+    assert(rd(&m, V_SP) == rd(&m, V_S0) && rd(&m, V_RP) == rd(&m, V_R0))
+    assert(rd(&m, V_KEY) == NO_KEY)
+    assert(depth(&m) == 0)
+
+@test("key with no key handed over returns from run and stays on itself")
+key_waits()
+    var m = fresh()
+
+    assert(go(&m, [T_KEY]) == R_KEY)
+    assert(rd(&m, V_IP) == CODE)
+    assert(run(&m) == R_KEY)
+    assert(rd(&m, V_IP) == CODE)
+
+@test("key pushes the key handed over, once")
+key_pushes()
+    var m = fresh()
+
+    assert(go(&m, [T_KEY, T_KEY]) == R_KEY)
+    give_key(&m, 65)
+    assert(run(&m) == R_KEY)
+    assert(rd(&m, V_IP) == CODE + 1)
+    assert(depth(&m) == 1 && pop(&m) == 65)
+    assert(rd(&m, V_KEY) == NO_KEY)
+
+@test("emit returns with the low byte and goes on from the next token")
+emit_sends()
+    var m = fresh()
+
+    push(&m, 0x1241)
+    assert(go(&m, [T_EMIT, T_KEY]) == R_EMIT)
+    assert(emitted(&m) == 0x41)
+    assert(depth(&m) == 0)
+    assert(run(&m) == R_KEY)
+    assert(rd(&m, V_IP) == CODE + 1)
+
+@test("@ reads a RAM cell low byte first, a ROM cell, and zero outside both")
+fetch_reads()
+    var m = fresh()
+
+    wr(&m, RAM + 300, 0x1234)
+    rom_store[4] = 0xCD
+    rom_store[5] = 0xAB
+    push(&m, RAM + 300)
+    assert(go(&m, [T_FETCH, T_KEY]) == R_KEY)
+    assert(pop(&m) == 0x1234)
+    push(&m, 4)
+    assert(go(&m, [T_FETCH, T_KEY]) == R_KEY)
+    assert(pop(&m) == 0xABCD)
+    push(&m, 16)
+    assert(go(&m, [T_FETCH, T_KEY]) == R_KEY)
+    assert(pop(&m) == 0)
+    push(&m, RAM + 600)
+    assert(go(&m, [T_FETCH, T_KEY]) == R_KEY)
+    assert(pop(&m) == 0)
+    assert(depth(&m) == 0)
+
+@test("! writes a RAM cell low byte first and drops a write to the ROM")
+store_writes()
+    var m = fresh()
+
+    push(&m, 0x5678)
+    push(&m, RAM + 300)
+    assert(go(&m, [T_STORE, T_KEY]) == R_KEY)
+    assert(ram_store[300] == 0x78 && ram_store[301] == 0x56)
+    push(&m, 0x5678)
+    push(&m, 2)
+    assert(go(&m, [T_STORE, T_KEY]) == R_KEY)
+    assert(rom_store[2] == 0 && rom_store[3] == 0 && rd(&m, 2) == 0)
+    assert(depth(&m) == 0)
+
+@test("while an image is built, ROM addresses read and write the image")
+build_reads_and_writes()
+    var m = Mem(rom_store[..], ram_store[..], build_store[..])
+
+    layout(&m, 32, 16, 16)
+    rom_store[6] = 9
+    push(&m, 0x0102)
+    push(&m, 6)
+    assert(go(&m, [T_STORE, T_KEY]) == R_KEY)
+    assert(build_store[6] == 2 && build_store[7] == 1 && rom_store[6] == 9)
+    assert(rd(&m, 6) == 0x0102)
+
+@test("sp@ pushes the top's address, and rp@ the return stack's")
+stack_pointers()
+    var m = fresh()
+
+    push(&m, 7)
+
+    val sp = rd(&m, V_SP)
+
+    assert(go(&m, [T_SPFETCH, T_RPFETCH, T_KEY]) == R_KEY)
+    assert(pop(&m) == rd(&m, V_R0))
+    assert(pop(&m) == sp)
+    assert(pop(&m) == 7)
+
+@test("0= answers all ones for zero and zero for anything else")
+zero_equals()
+    var m = fresh()
+
+    val values: [4]u16 = [0, 1, 0x8000, 0xFFFF]
+
+    for v in values
+        push(&m, v)
+        assert(go(&m, [T_ZEROEQ, T_KEY]) == R_KEY)
+        assert(pop(&m) == (if v == 0 then 0xFFFF else 0))
+
+@test("+ adds and wraps at 16 bits")
+plus_adds()
+    var m = fresh()
+
+    push(&m, 0xFFFF)
+    push(&m, 2)
+    assert(go(&m, [T_PLUS, T_KEY]) == R_KEY)
+    assert(pop(&m) == 1)
+    push(&m, 300)
+    push(&m, 45)
+    assert(go(&m, [T_PLUS, T_KEY]) == R_KEY)
+    assert(pop(&m) == 345 && depth(&m) == 0)
+
+@test("nand is the complement of and, bit by bit")
+nand_bits()
+    var m = fresh()
+
+    push(&m, 0xF0F0)
+    push(&m, 0xFF00)
+    assert(go(&m, [T_NAND, T_KEY]) == R_KEY)
+    assert(pop(&m) == 0x0FFF && depth(&m) == 0)
+
+@test("exit resumes at the address on the return stack")
+exit_returns()
+    var m = fresh()
+
+    wr8(&m, CODE + 10, T_KEY)
+    rpush(&m, CODE + 10)
+    assert(go(&m, [T_EXIT, T_EMIT]) == R_KEY)
+    assert(rd(&m, V_IP) == CODE + 10)
+    assert(rd(&m, V_RP) == rd(&m, V_R0))
+
+@test("tib pushes the buffer's address; state, >in, here and latest their variables'")
+variables_push()
+    var m = fresh()
+
+    assert(go(&m, [T_TIB, T_STATE, T_IN, T_HERE, T_LATEST, T_KEY]) == R_KEY)
+    assert(pop(&m) == V_LATEST)
+    assert(pop(&m) == V_HERE)
+    assert(pop(&m) == V_IN)
+    assert(pop(&m) == V_STATE)
+    assert(pop(&m) == rd(&m, V_TIB))
+
+@test("the bootstrap's tokens return R_BOOT with the token in out")
+bootstrap_tokens_return()
+    var m = fresh()
+
+    for t in [T_COLON, T_SEMI, T_INTERP]
+        assert(go(&m, [t]) == R_BOOT)
+        assert(rd8(&m, V_OUT) == t)
+        assert(rd(&m, V_IP) == CODE + 1)
+
+@test("a token from kt up calls through the RAM table and returns after itself")
+ram_token_calls()
+    var m = fresh()
+
+    wr(&m, V_KT, u16(FIRST))
+    wr(&m, entry(&m, FIRST + 1), RAM + 200)
+    wr8(&m, RAM + 200, T_ZEROEQ)
+    wr8(&m, RAM + 201, T_EXIT)
+    push(&m, 0)
+    assert(go(&m, [FIRST + 1, T_KEY]) == R_KEY)
+    assert(rd(&m, V_IP) == CODE + 1)
+    assert(pop(&m) == 0xFFFF)
+    assert(rd(&m, V_RP) == rd(&m, V_R0))
+    assert(entry(&m, FIRST + 1) == rd(&m, V_TBL) - 4)
+
+@test("a token below kt calls through the ROM table at ktbl")
+rom_token_calls()
+    var m = fresh()
+
+    wr(&m, V_KT, u16(FIRST) + 2)
+    wr(&m, V_KTBL, 8)
+    rom_store[10] = u8((RAM + 200) & 0xFF)
+    rom_store[11] = u8((RAM + 200) >> 8)
+    wr8(&m, RAM + 200, T_ZEROEQ)
+    wr8(&m, RAM + 201, T_EXIT)
+    push(&m, 5)
+    assert(go(&m, [FIRST + 1, T_KEY]) == R_KEY)
+    assert(pop(&m) == 0)
+    assert(rd(&m, V_IP) == CODE + 1)
+    rom_store[10] = 0
+    rom_store[11] = 0
+
+@test("the escape token calls the address after it and returns past both bytes")
+escape_calls()
+    var m = fresh()
+
+    wr8(&m, RAM + 200, T_ZEROEQ)
+    wr8(&m, RAM + 201, T_EXIT)
+    push(&m, 0)
+    assert(go(&m, [ESC, u8((RAM + 200) & 0xFF), u8((RAM + 200) >> 8), T_KEY]) == R_KEY)
+    assert(pop(&m) == 0xFFFF)
+    assert(rd(&m, V_IP) == CODE + 3)

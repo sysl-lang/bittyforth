@@ -1,4 +1,5 @@
 *.syslib
 *.o
 .sysl/
-/forth
+/bittyforth
+/examples/sysl.sum

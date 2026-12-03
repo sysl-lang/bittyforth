@@ -1,0 +1,314 @@
+module sh.sysl.bittyforth.host
+@tests
+
+import sh.sysl.bittyforth.{I_INITLEN, IMAGE, Mem, rd}
+import sysl.buf.{Buf, buf}
+
+// Every built-in word, through a machine booted from the ROM image: a script of lines in, and the
+// exact bytes out. Each line read in interpretation state is answered ` ok` and a newline.
+
+private shown(got: []const u8, expected: string) -> bool
+    if got == expected.bytes then return true
+
+    print("expected:")
+    putbytes(expected.bytes)
+    print("got:")
+    putbytes(got)
+    print("")
+    false
+
+// What a fresh machine of `s` says to `input`.
+private says_with(s: Sizes, input: string, expected: string) -> bool
+    var mc = machine(s)
+
+    shown(answer(&mc, input.bytes), expected)
+
+private says(input: string, expected: string) -> bool = says_with(DEFAULT_SIZES, input, expected)
+
+// ---------------------------------------------------------------------------------------------------
+// The stack.
+
+@test("dup over drop nip swap rot 2dup 2drop ?dup pick depth .s")
+stack_words()
+    assert(says("5 dup . .\n", "5 5  ok\n"))
+    assert(says("1 2 over .s\n", "1 2 1  ok\n"))
+    assert(says("1 2 drop . depth .\n", "1 0  ok\n"))
+    assert(says("1 2 nip . depth .\n", "2 0  ok\n"))
+    assert(says("1 2 swap .s\n", "2 1  ok\n"))
+    assert(says("1 2 3 rot .s\n", "2 3 1  ok\n"))
+    assert(says("1 2 2dup .s\n", "1 2 1 2  ok\n"))
+    assert(says("1 2 2drop depth .\n", "0  ok\n"))
+    assert(says("0 ?dup .s 3 ?dup .s\n", "0 0 3 3  ok\n"))
+    assert(says("10 20 30 2 pick . 0 pick .\n", "10 30  ok\n"))
+    assert(says("depth . 1 2 3 depth .\n", "0 3  ok\n"))
+    assert(says(".s\n", " ok\n"))
+
+@test(">r r> r@ move a value through the return stack inside a definition")
+return_stack_words()
+    assert(says(": t 5 >r r@ r> + ; t .\n", "10  ok\n"))
+    assert(says(": t 1 >r 2 >r r> r> - ; t .\n", "1  ok\n"))
+    assert(says(": t 7 >r 1 2 3 + + r> * ; t .\n", "42  ok\n"))
+
+// ---------------------------------------------------------------------------------------------------
+// Arithmetic and logic.
+
+@test("+ - * negate abs 1+ 1- 2* max min")
+arithmetic_words()
+    assert(says("2 3 + . 7 3 - . 3 7 - .\n", "5 4 -4  ok\n"))
+    assert(says("6 7 * . -6 7 * . -6 -7 * . 0 9 * .\n", "42 -42 42 0  ok\n"))
+    assert(says("5 negate . -5 abs . 5 abs . 3 9 max . 3 9 min . -3 -9 max .\n", "-5 5 5 9 3 -3  ok\n"))
+    assert(says("4 1+ . 4 1- . 21 2* .\n", "5 3 42  ok\n"))
+    assert(says("32767 1+ . -32768 .\n", "-32768 -32768  ok\n"))
+
+@test("/ mod /mod truncate toward zero; u/mod divides unsigned by any divisor")
+division_words()
+    assert(says("17 5 / . 17 5 mod . -17 5 / . -17 5 mod .\n", "3 2 -3 -2  ok\n"))
+    assert(says("17 -5 / . 17 -5 mod . -17 -5 / .\n", "-3 2 3  ok\n"))
+    assert(says("17 5 /mod . .\n", "3 2  ok\n"))
+    assert(says("65535 7 u/mod . .\n", "9362 1  ok\n"))
+    assert(says("65535 40000 u/mod u. u.\n", "1 25535  ok\n"))
+    assert(says("40000 65535 u/mod u. u.\n", "0 40000  ok\n"))
+
+@test("and or xor invert nand")
+logic_words()
+    assert(says("12 10 and . 12 10 or . 12 10 xor . 0 invert . 12 10 nand .\n", "8 14 6 -1 -9  ok\n"))
+
+@test("0= 0< = < > u< u>")
+comparison_words()
+    assert(says("0 0= . 5 0= . -1 0< . 1 0< . 0 0< .\n", "-1 0 -1 0 0  ok\n"))
+    assert(says("3 3 = . 3 4 = .\n", "-1 0  ok\n"))
+    assert(says("1 2 < . 2 1 < . -1 1 < . 1 -1 < . 2 2 < .\n", "-1 0 -1 0 0  ok\n"))
+    assert(says("1 2 > . 2 1 > .\n", "0 -1  ok\n"))
+    assert(says("-1 1 u< . 1 -1 u< . 1 -1 u> . -1 1 u> .\n", "0 -1 0 -1  ok\n"))
+
+// ---------------------------------------------------------------------------------------------------
+// Memory and the dictionary.
+
+@test("@ ! +! ? c@ c! on a variable")
+memory_words()
+    assert(says("variable v 42 v ! v @ . 3 v +! v ?\n", "42 45  ok\n"))
+    assert(says("variable v 258 v ! v c@ . 65 v c! v @ .\n", "2 321  ok\n"))
+    assert(says("variable v v @ .\n", "0  ok\n"))
+
+@test("constant create , c, allot here")
+dictionary_words()
+    assert(says("100 constant c c . c 1+ .\n", "100 101  ok\n"))
+    assert(says("create t 1 , 2 c, t @ . t 2 + c@ .\n", "1 2  ok\n"))
+    assert(says("here @ 10 allot here @ swap - .\n", "10  ok\n"))
+    assert(says("here @ 5 , here @ swap - . here @ 5 c, here @ swap - .\n", "2 1  ok\n"))
+    assert(says("variable a variable b 1 a ! 2 b ! a ? b ?\n", "1 2  ok\n"))
+
+@test("a write to the ROM is dropped")
+rom_is_read_only()
+    assert(says("latest @ @ 0 latest @ ! latest @ @ = .\n", "-1  ok\n"))
+
+@test("cmove copies bytes, and count and type read a counted string")
+string_words()
+    assert(says("create s 2 c, 72 c, 105 c, s count type\n", "Hi ok\n"))
+    assert(says("create s 72 c, 105 c, create d 0 , s d 2 cmove d 2 type\n", "Hi ok\n"))
+    assert(says("create s 72 c, s 0 type\n", " ok\n"))
+
+// ---------------------------------------------------------------------------------------------------
+// Control.
+
+@test("if else then")
+conditionals()
+    assert(says(": t if 1 else 2 then . ; 0 t 5 t -1 t\n", "2 1 1  ok\n"))
+    assert(says(": t if 7 . then ; 0 t 1 t\n", "7  ok\n"))
+    assert(says(": t dup 0< if negate then ; -4 t . 4 t .\n", "4 4  ok\n"))
+
+@test("begin until, begin while repeat, begin again with exit")
+indefinite_loops()
+    assert(says(": t begin dup . 1- dup 0= until drop ; 3 t\n", "3 2 1  ok\n"))
+    assert(says(": t begin dup while dup . 1- repeat drop ; 3 t 0 t\n", "3 2 1  ok\n"))
+    assert(says(": t begin dup . 1- dup 0= if drop exit then again ; 2 t\n", "2 1  ok\n"))
+
+@test("do loop i j leave")
+counted_loops()
+    assert(says(": t 5 0 do i . loop ; t\n", "0 1 2 3 4  ok\n"))
+    assert(says(": t 3 0 do 2 0 do j . i . loop loop ; t\n", "0 0 0 1 1 0 1 1 2 0 2 1  ok\n"))
+    assert(says(": t 10 0 do i dup . 3 = if leave then loop ; t\n", "0 1 2 3  ok\n"))
+    assert(says(": t 0 4 1 do i + loop ; t .\n", "6  ok\n"))
+    assert(says(": t 5 5 do i . loop ; t\n", "5  ok\n"))
+
+@test("recurse calls the definition being compiled")
+recursion()
+    assert(says(": fact dup 1 > if dup 1- recurse * then ; 7 fact . 1 fact .\n", "5040 1  ok\n"))
+    assert(says(": fib dup 2 < if exit then dup 1- recurse swap 2 - recurse + ; 10 fib .\n", "55  ok\n"))
+
+@test("a definition is hidden while it is compiled")
+hidden_while_compiled()
+    assert(says(": t 1 ; : t t 1+ ; t .\n", "2  ok\n"))
+
+// ---------------------------------------------------------------------------------------------------
+// Output and numbers.
+
+@test("emit cr space spaces")
+character_output()
+    assert(says("65 emit 66 emit cr\n", "AB\n ok\n"))
+    assert(says("space 3 spaces 1 . 0 spaces -2 spaces\n", "    1  ok\n"))
+
+@test(". u. print in the base with a space after")
+number_output()
+    assert(says("0 . -1 . 65535 u. 12345 .\n", "0 -1 65535 12345  ok\n"))
+    assert(says("hex 255 . ff . -1 u. decimal 10 .\n", "FF FF FFFF 10  ok\n"))
+    assert(says("2 base ! 101 . -101 . decimal base ?\n", "101 -101 10  ok\n"))
+    assert(says("36 base ! z . zz . decimal\n", "Z ZZ  ok\n"))
+
+@test("a number in another base, and words that are not numbers")
+number_input()
+    assert(says("hex 1A . decimal 1a .\n", "1A 1a ?\n"))
+    assert(says("-0 . -12 .\n", "0 -12  ok\n"))
+    assert(says("-x\n", "-x ?\n"))
+    assert(says("12x\n", "12x ?\n"))
+    assert(says("8 base ! 17 . 9\n", "17 9 ?\n"))
+
+@test(".\" prints at once, or compiles its text into a definition")
+dot_quote()
+    assert(says(": t .\" hi there\" ; t\n", "hi there ok\n"))
+    assert(says(".\" now\"\n", "now ok\n"))
+    assert(says(": t .\" \" 1 . ; t\n", "1  ok\n"))
+
+@test("words lists the newest definition first")
+words_lists()
+    var mc = machine(DEFAULT_SIZES)
+    val got = answer(&mc, ": zz ; words\n".bytes)
+
+    assert(got.len > 40)
+    assert(got[0..<16] == "zz ['] .\" words ".bytes)
+    assert(got[got.len - 11..] == "@ exit  ok\n".bytes)
+
+// ---------------------------------------------------------------------------------------------------
+// The compiler's words.
+
+@test("' execute ['] literal [ ] state immediate")
+compiling_words()
+    assert(says("5 ' dup execute .s\n", "5 5  ok\n"))
+    assert(says(": t ['] dup execute ; 6 t .s\n", "6 6  ok\n"))
+    assert(says(": t [ 2 3 + ] literal ; t .\n", "5  ok\n"))
+    assert(says("state @ . : t [ state @ ] literal ; t .\n", "0 0  ok\n"))
+    assert(says(": t 7 ; immediate : u t ; .\n", "7  ok\n"))
+    assert(says("' + 2 3 rot execute .\n", "5  ok\n"))
+
+@test("( and \\ are comments")
+comments()
+    assert(says("( comment ) 1 . \\ the rest\n", "1  ok\n"))
+    assert(says(": t ( n -- n ) 1+ \\ more\n; 1 t .\n", "2  ok\n"))
+
+// ---------------------------------------------------------------------------------------------------
+// Faults: the message, the stacks emptied, and the next line read as usual.
+
+@test("an undefined word is named with ?, and the stack is emptied")
+undefined_word()
+    assert(says("foo\n", "foo ?\n"))
+    assert(says("1 2 foo 3 .\ndepth .\n", "foo ?\n0  ok\n"))
+    assert(says(": t foo ;\nt\n", "foo ?\nt ?\n"))
+    assert(says("' nope\n", "nope ?\n"))
+
+@test("stack underflow and overflow are reported after the word")
+stack_faults()
+    assert(says("drop\ndepth .\n", "stack?\n0  ok\n"))
+    assert(says("1 2 + + .\n", "3 stack?\n"))
+    assert(says("+ 5 .\n", "stack?\n"))
+
+    var input: Buf[u8] = buf()
+
+    for _ in 0..<40 do input.extend("1 ".bytes)
+
+    input.push(10)
+
+    var mc = machine(DEFAULT_SIZES)
+
+    assert(shown(answer(&mc, input[..]), "stack?\n"))
+    assert(shown(answer(&mc, "depth .\n".bytes), "0  ok\n"))
+
+@test("division by zero")
+division_by_zero()
+    assert(says("1 0 /\n", "/0?\n"))
+    assert(says("5 0 mod\n2 .\n", "/0?\n2  ok\n"))
+    assert(says("0 0 /mod\n", "/0?\n"))
+
+@test("a full dictionary refuses allot and further definitions")
+dictionary_full()
+    val small = Sizes(512, 80, 32, 32)
+
+    assert(says_with(small, "create big 300 allot\n", "full\n"))
+    assert(says_with(small, "variable h here @ h ! 300 allot\nhere @ h @ = .\n", "full\n-1  ok\n"))
+
+    var input: Buf[u8] = buf()
+
+    for i in 0..<40 do input.extend(f": w$i 1 2 3 + + ;\n".bytes)
+
+    var mc = machine(small)
+    val got = answer(&mc, input[..])
+
+    assert(got.len >= 5 && got[got.len - 5..] == "full\n".bytes)
+
+// ---------------------------------------------------------------------------------------------------
+// Classic programs.
+
+@test("a counted loop printing squares")
+program_squares()
+    assert(says(": sq dup * ; : squares 6 1 do i sq . loop ; squares\n", "1 4 9 16 25  ok\n"))
+
+@test("a constant and a variable together")
+program_counter()
+    assert(says("10 constant step variable total\n: add step total +! ; add add add total ?\n", " ok\n30  ok\n"))
+
+@test("Euclid's gcd, recursive")
+program_gcd()
+    assert(says(": gcd ?dup if swap over mod recurse then ; 1071 462 gcd .\n", "21  ok\n"))
+
+@test("a number shown in binary and in hex")
+program_bases()
+    assert(says(": .b 2 base ! . decimal ; : .h 16 base ! . decimal ; 10 .b 255 .h 10 .\n", "1010 FF 10  ok\n"))
+
+// ---------------------------------------------------------------------------------------------------
+// Definitions past the last one-byte token are called through the escape.
+
+@test("past the last token, a definition is called by its address")
+escape_calls()
+    var input: Buf[u8] = buf()
+
+    for i in 0..<120 do input.extend(f": w$i $i ;\n".bytes)
+
+    input.extend("w0 . w119 . : both w0 w119 + ; both . ' w119 execute .\n".bytes)
+
+    var mc = machine(Sizes(8192, 80, 32, 32))
+    val got = answer(&mc, input[..])
+    var oks: usize = 0
+
+    while oks + 4 <= got.len && got[oks..<oks + 4] == " ok\n".bytes do oks += 4
+
+    assert(oks == 120 * 4)
+    assert(shown(got[oks..], "0 119 119 119  ok\n"))
+
+// ---------------------------------------------------------------------------------------------------
+// The image and the bootstrap.
+
+@test("the committed image is what the bootstrap builds from kernel.fs today")
+image_is_current()
+    val built = build_image(KERNEL)
+
+    assert(built.image.len > 0)
+    assert(built.image == IMAGE)
+
+@test("the boot copies only the machine's variables and the built-in words' own from ROM")
+boot_copies_little()
+    val none: []u8 = [0; 0]
+    var m = Mem(IMAGE, none, none)
+
+    assert(rd(&m, I_INITLEN) == 50)
+
+@test("the bootstrap marks an unknown word with ? and drops the line")
+bootstrap_unknown()
+    val built = build_image("nope\n".bytes)
+
+    assert(built.image.len == 0)
+    assert(built.said == "?".bytes)
+
+@test("the bootstrap hides a definition while it is compiled")
+bootstrap_hides()
+    val built = build_image(": a a ;\n".bytes)
+
+    assert(built.said == "?".bytes)

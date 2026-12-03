@@ -1,13 +1,13 @@
-// tinyforth at the terminal, or Forth source run from files or standard input.
+// bittyforth at the terminal, or Forth source run from files or standard input.
 //
-//     tinyforth                 at a terminal: the prompt, with line editing and history
-//     tinyforth file.fs ...     interpret each file in turn, then end
-//     tinyforth < file.fs       interpret standard input to its end
-//     tinyforth --image FILE    build the ROM image from the Forth source and write it to FILE
+//     bittyforth                 at a terminal: the prompt, with line editing and history
+//     bittyforth file.fs ...     interpret each file in turn, then end
+//     bittyforth < file.fs       interpret standard input to its end
+//     bittyforth --image FILE    build the ROM image from the Forth source and write it to FILE
 //
 // Ctrl-D on an empty line leaves the prompt.
 
-import sh.sysl.tinyforth.host.{DEFAULT_SIZES, KERNEL, Machine, answer, build_image, eval_line, machine}
+import sh.sysl.bittyforth.host.{DEFAULT_SIZES, KERNEL, Machine, answer, build_image, eval_line, machine}
 import sh.sysl.repl.host.{config, home_file, repl}
 import sysl.fs.{read_bytes, write_bytes}
 import sysl.io.{read_all, stdin}
@@ -22,13 +22,13 @@ main(args: []string)
 
         if img.len == 0
             putbytes(built.said)
-            print("tinyforth: the Forth source did not build")
+            print("bittyforth: the Forth source did not build")
             exit(1)
 
         write_bytes(args[2], img) match
-            Ok(_) -> print(f"tinyforth: ${img.len} bytes")
+            Ok(_) -> print(f"bittyforth: ${img.len} bytes")
             Err(e) ->
-                print(f"tinyforth: cannot write ${args[2]}: $e")
+                print(f"bittyforth: cannot write ${args[2]}: $e")
                 exit(1)
         return
     end if
@@ -39,8 +39,8 @@ main(args: []string)
         if is_tty(0)
             var c = config("")
 
-            c.history_file = home_file(".tinyforth_history")
-            print("tinyforth -- Ctrl-D to leave")
+            c.history_file = home_file(".bittyforth_history")
+            print("bittyforth -- Ctrl-D to leave")
             repl(c, (line, out) -> eval_line(&mc, line, out))
         else
             var input = stdin()
@@ -53,6 +53,6 @@ main(args: []string)
         read_bytes(args[i]) match
             Ok(text) -> putbytes(answer(&mc, text))
             Err(e) ->
-                print(f"tinyforth: cannot read ${args[i]}: $e")
+                print(f"bittyforth: cannot read ${args[i]}: $e")
                 exit(1)
 end main
