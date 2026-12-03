@@ -1,11 +1,9 @@
 : dup sp@ @ ;
 : -1 dup dup nand dup dup nand nand ;
-: 0 -1 dup nand ;
 : 1 -1 dup + dup nand ;
 : 2 1 1 + ;
-: 4 2 2 + ;
-: 6 2 4 + ;
-: 8 4 4 + ;
+: lit rp@ @ dup 2 + rp@ ! @ ;
+: 0 0 ;
 : invert dup nand ;
 : and nand invert ;
 : negate invert 1 + ;
@@ -15,14 +13,15 @@
 : swap over over sp@ 6 + ! sp@ 2 + ! ;
 : 2* dup + ;
 : or invert swap invert and invert ;
-: immediate latest @ 2 + dup @ 8 2* 2* 2* 2* or swap ! ;
-: #tib >in 8 + 8 + ;
+: immediate latest @ 2 + dup @ 128 or swap ! ;
+: #tib 32792 ;
 : \ #tib @ >in ! ; immediate
 
 \ bittyforth's built-in words, compiled into its ROM image.
 \
-\ Part one is read by the bootstrap interpreter, sectorforth's, which knows
-\ no numbers: every constant is built from the words above. It ends by
+\ Part one is read by the bootstrap interpreter, sectorforth's with decimal
+\ numbers added: it compiles one after `lit` once `lit` exists, so only the
+\ words before `lit` build their constants from `-1`. It ends by
 \ starting `quit`, the outer interpreter written here in Forth, which reads
 \ part two with numbers. Nothing here writes to its own body: a built-in
 \ word's variable is a cell in RAM, handed out by `ram,`.
@@ -35,7 +34,6 @@
 : 2drop drop drop ;
 : = - 0= ;
 : , here @ ! here @ 2 + here ! ;
-: lit rp@ @ dup 2 + rp@ ! @ ;
 : [ 0 state ! ; immediate
 : ] 1 state ! ;
 
@@ -48,7 +46,7 @@
 : rot >r swap r> swap ;
 
 \ Bytes, little end first, and the token after `[']` read as data.
-: 255 lit [ 1 2* 2* 2* 2* 2* 2* 2* 2* 1 - , ] ;
+: 255 255 ;
 : c@ @ 255 and ;
 : c! dup @ 255 invert and rot 255 and or swap ! ;
 : c, here @ c! here @ 1 + here ! ;
@@ -70,7 +68,7 @@
 : 1+ 1 + ;
 : 1- 1 - ;
 : xor 2dup or >r and invert r> and ;
-: 0< lit [ 8 2* 2* 2* 2* 2* 2* 2* 2* 2* 2* 2* 2* , ] and 0= 0= ;
+: 0< 32768 and 0= 0= ;
 : u< 2dup xor 0< if nip 0< else - 0< then ;
 : < 2dup xor 0< if drop 0< else - 0< then ;
 : u> swap u< ;
@@ -79,27 +77,27 @@
 : +! dup @ rot + swap ! ;
 : pick 1+ 2* sp@ + @ ;
 
-\ The machine's variables, by their distance from the ones the primitives
-\ name, and the built-in words' own, in RAM.
-: sp! state 4 - ! ;
-: ntok here 8 + ;
-: tbl here 8 2 + + ;
-: s0 here 8 8 + + ;
-: r0 here 8 8 2 + + + ;
-: tibn here 8 8 4 + + + ;
-: kt here 8 8 8 2 + + + + ;
-: rhere here 8 8 8 6 + + + + ;
+\ The machine's variables, at their RAM addresses, and the built-in words'
+\ own, in RAM.
+: sp! 32770 ! ;
+: ntok 32786 ;
+: tbl 32788 ;
+: s0 32794 ;
+: r0 32796 ;
+: tibn 32798 ;
+: kt 32804 ;
+: rhere 32808 ;
 : ram, rhere @ dup 2 + rhere ! ;
-: base lit [ ram, dup 8 2 + swap ! , ] ;
+: base lit [ ram, dup 10 swap ! , ] ;
 : xbuf lit [ ram, ram, drop , ] ;
 : 'quit lit [ ram, , ] ;
 
 \ Text.
-: bl lit [ 8 2* 2* , ] ;
+: bl 32 ;
 : count dup 1+ swap c@ ;
 : type begin dup while over c@ emit 1- swap 1+ swap repeat 2drop ;
 : cmove begin dup while >r over c@ over c! 1+ swap 1+ swap r> 1- repeat drop 2drop ;
-: cr lit [ 8 2 + , ] emit ;
+: cr 10 emit ;
 : space bl emit ;
 
 \ Parsing the input buffer.
@@ -114,51 +112,50 @@
 \ The dictionary.
 : same begin dup while >r over c@ over c@ = 0= if r> drop 2drop 0 exit then
   1+ swap 1+ r> 1- repeat drop 2drop -1 ;
-: name= 2 + count lit [ bl 2* 2* 1- , ] and rot over = if same else 2drop drop 0 then ;
+: name= 2 + count 127 and rot over = if same else 2drop drop 0 then ;
 : find latest @ begin dup while >r 2dup r@ name= if r> exit then r> @ repeat ;
-: >xt 2 + count lit [ bl 1- , ] and + dup c@ dup 255 = if drop 1+ else nip then ;
-: immediate? 2 + c@ lit [ 8 2* 2* 2* 2* , ] and ;
+: >xt 2 + count 31 and + dup c@ dup 255 = if drop 1+ else nip then ;
+: immediate? 2 + c@ 128 and ;
 : execute dup 255 u< if xbuf 2 + c! xbuf 2 + else xbuf 1+ ! 255 xbuf c! xbuf then >r ;
 : compile, dup 255 u< if c, else 255 c, , then ;
 : entry kt @ - 1+ 2* tbl @ swap - ;
 
 \ Numbers.
-: * 0 lit [ 8 2* , ] begin >r 2* over 0< if 2 pick + then swap 2* swap
+: * 0 16 begin >r 2* over 0< if 2 pick + then swap 2* swap
   r> 1- dup 0= until drop nip nip ;
-: digit dup lit [ bl 2* bl + , ] u> if bl - then lit [ bl 8 2* + , ] -
-  dup lit [ 8 1+ , ] u> if lit [ 8 1- , ] - dup lit [ 8 2 + , ] u< or then
+: digit dup 96 u> if bl - then 48 - dup 9 u> if 7 - dup 10 u< or then
   dup base @ u< ;
-: number? 2dup over c@ lit [ bl 8 4 1 + + + , ] = dup >r if 1- swap 1+ swap then
+: number? 2dup over c@ 45 = dup >r if 1- swap 1+ swap then
   dup 0= if r> drop 2drop 0 exit then 0 swap
   begin dup while >r over c@ digit 0= if r> 2drop 2drop r> drop 0 exit then
   swap base @ * + swap 1+ swap r> 1- repeat drop nip nip nip r> if negate then -1 ;
 
 \ The outer interpreter, and its faults.
 : (.") r> count 2dup + >r type ;
-: ." ['] (.") c, +in lit [ bl 2 + , ] parse dup c, here @ swap dup >r cmove
+: ." ['] (.") c, +in 34 parse dup c, here @ swap dup >r cmove
   r> here +! ; immediate
 : abort s0 @ sp! 'quit @ execute ;
 : undefined type ."  ?" cr abort ;
 \ The interpreter's own words need about twelve cells below the user's, so
 \ the stack counts as overflowed twelve cells before its end.
-: ?stack sp@ tib tibn @ + lit [ 8 8 8 + + , ] + dup >r - s0 @ r> - u>
+: ?stack sp@ tib tibn @ + 24 + dup >r - s0 @ r> - u>
   if ." stack?" cr abort then ;
 : ?full here @ tibn @ + ntok @ entry u> if ." full" cr abort then ;
 : interpret begin name dup while find ?dup
   if nip nip dup >xt swap immediate? state @ 0= or if execute else compile, then
   else number? if state @ if ['] lit c, , then else undefined then then
   ?stack ?full repeat 2drop ;
-: accept over + over begin key dup lit [ 8 2 + , ] = over lit [ 8 4 1 + + , ] =
+: accept over + over begin key dup 10 = over 13 =
   or 0= while >r 2dup swap u< if r@ over c! 1+ then r> drop repeat drop nip swap - ;
 : query tib tibn @ accept #tib ! 0 >in ! ;
-: quit r0 @ state 2 - ! 0 state ! begin query interpret
+: quit r0 @ 32772 ! 0 state ! begin query interpret
   state @ 0= if ."  ok" cr then again ;
 
 \ Defining words.
 : header ?full here @ latest @ , latest ! dup c, here @ swap dup >r cmove r> here +!
   ntok @ dup 255 u< if dup c, here @ swap entry ! 1 ntok +! else c, then ;
-: hide latest @ 2 + dup c@ lit [ bl 2* , ] or swap c! ;
-: reveal latest @ 2 + dup c@ lit [ bl 2* invert , ] and swap c! ;
+: hide latest @ 2 + dup c@ 64 or swap c! ;
+: reveal latest @ 2 + dup c@ -65 and swap c! ;
 : : name header hide 1 state ! ;
 : ; ['] exit c, reveal 0 state ! ; immediate
 : ' name find ?dup 0= if undefined then nip nip >xt ;

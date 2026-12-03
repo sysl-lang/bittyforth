@@ -1,7 +1,7 @@
 module sh.sysl.bittyforth.host
 @tests
 
-import sh.sysl.bittyforth.{I_INITLEN, IMAGE, Mem, rd}
+import sh.sysl.bittyforth.{I_INITLEN, IMAGE, Mem, V_LATEST, cold, depth, pop, rd, rd8}
 import sysl.buf.{Buf, buf}
 
 // Every built-in word, through a machine booted from the ROM image: a script of lines in, and the
@@ -317,6 +317,38 @@ bootstrap_unknown()
 
     assert(built.image.len == 0)
     assert(built.said == "?".bytes)
+
+@test("the bootstrap pushes a decimal number, and compiles one after lit once lit exists")
+bootstrap_numbers()
+    val ram: []u8 = [0; 2048]
+    val rom: []u8 = [0; 4096]
+    var mc = Machine(Mem("".bytes, ram, rom), true)
+    var out: Buf[u8] = buf()
+
+    cold(&mc.mem, 80, 32, 32)
+    feed(&mc, "12 -3 65535 0\n".bytes, &out)
+    assert(out.len() == 0)
+    assert(depth(&mc.mem) == 4)
+    assert(pop(&mc.mem) == 0 && pop(&mc.mem) == 65535 && pop(&mc.mem) == 0xFFFD && pop(&mc.mem) == 12)
+
+    // Before `lit` there is nothing to compile a number with, so it is an unknown word.
+    feed(&mc, ": x 7 ;\n".bytes, &out)
+    assert(out[..] == "?".bytes)
+
+    // Words that are not numbers stay unknown.
+    feed(&mc, "1x\n- \n".bytes, &out)
+    assert(out[..] == "???".bytes)
+
+    feed(&mc, ": lit ;\n: y 7 -2 ;\n".bytes, &out)
+    assert(out[..] == "???".bytes)
+
+    val h = rd(&mc.mem, V_LATEST)
+    val body = h + 4 + 1
+    val lit = rd8(&mc.mem, body - 1) - 1
+
+    assert(rd8(&mc.mem, body) == lit && rd(&mc.mem, body + 1) == 7)
+    assert(rd8(&mc.mem, body + 3) == lit && rd(&mc.mem, body + 4) == 0xFFFE)
+    assert(rd8(&mc.mem, body + 6) == 0)
 
 @test("the bootstrap hides a definition while it is compiled")
 bootstrap_hides()

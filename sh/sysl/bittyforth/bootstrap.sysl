@@ -210,7 +210,28 @@ interpret(m: *Mem) -> u8
         wr(m, V_IN, 0)
         return 0
 
-    val h = find(m, a, rd(m, V_TIB) + rd(m, V_IN) - a)
+    val n = rd(m, V_TIB) + rd(m, V_IN) - a
+    val h = find(m, a, n)
+
+    // A decimal number: pushed, or compiled after `lit` once `lit` is defined.
+    if h == 0 && is_number(m, a, n)
+        val v = number(m, a, n)
+
+        if rd(m, V_STATE) == 0
+            push(m, v)
+            return 0
+
+        val lit = lookup(m, "lit".bytes)
+
+        if lit != 0
+            compile(m, xt_of(m, lit))
+
+            val at = rd(m, V_HERE)
+
+            wr(m, at, v)
+            wr(m, V_HERE, at + 2)
+            return 0
+    end if
 
     if h == 0
         // Sectorforth's error: both stacks and the line dropped, interpretation state, and a mark.
@@ -237,6 +258,29 @@ interpret(m: *Mem) -> u8
 
     0
 end interpret
+
+// Whether the `n` bytes at `a` are a decimal number: digits, after an optional `-`.
+is_number(m: *Mem, a: u16, n: u16) -> bool
+    val from: u16 = if n > 1 && rd8(m, a) == 45 then 1 else 0
+
+    if n == from then return false
+
+    for i in from..<n
+        val c = rd8(m, a + i)
+
+        if c < 48 || c > 57 then return false
+
+    true
+end is_number
+
+// The value of the decimal number at `a`, as `is_number` accepted it, wrapped to 16 bits.
+number(m: *Mem, a: u16, n: u16) -> u16
+    val neg = rd8(m, a) == 45
+    var v: u16 = 0
+
+    for i in (if neg then 1 else 0)..<n do v = v *% 10 +% u16(rd8(m, a + i) - 48)
+
+    if neg then 0 -% v else v
 
 // Write the ROM image of the machine built in `m.build` into `out`, starting at the word named
 // `entry`, and answer its length, or 0 when `out` is too small or there is no such word.
