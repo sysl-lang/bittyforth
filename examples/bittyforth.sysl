@@ -7,7 +7,8 @@
 //
 // Ctrl-D on an empty line leaves the prompt.
 
-import sh.sysl.bittyforth.host.{DEFAULT_SIZES, KERNEL, Machine, answer, build_image, eval_line, machine}
+import sh.sysl.bittyforth.IMAGE
+import sh.sysl.bittyforth.host.{DEFAULT_SIZES, census, word_bytes, KERNEL, Machine, answer, build_image, eval_line, machine}
 import sh.sysl.repl.host.{config, home_file, repl}
 import sysl.fs.{read_bytes, write_bytes}
 import sysl.io.{read_all, stdin}
@@ -30,6 +31,31 @@ main(args: []string)
             Err(e) ->
                 print(f"bittyforth: cannot write ${args[2]}: $e")
                 exit(1)
+        return
+    end if
+
+    if args.len == 2 && args[1] == "--census"
+        val c = census(IMAGE)
+        val defs = c.words - c.primitives
+        val refs = c.prim_refs + c.word_refs - c.escaped
+        // Two-byte addresses: every reference two bytes, no table, no token byte in a definition's
+        // header. Hybrid: a primitive one byte, a definition's address two.
+        val two = c.total + refs - c.escaped - c.table_bytes - defs
+        val hybrid = c.total + c.word_refs - 2 * c.escaped - c.table_bytes - defs
+
+        print(f"image ${c.total}: headers ${c.header_bytes} (${c.words} words, ${c.primitives} primitives), bodies ${c.body_bytes}, table ${c.table_bytes}, RAM copy ${c.init_bytes}")
+        print(f"references: ${c.prim_refs} to primitives, ${c.word_refs} to definitions (${c.escaped} escaped); ${c.cells} inline cells; ${c.string_bytes} string bytes")
+        print(f"one-byte tokens ${c.total}, two-byte addresses $two, hybrid $hybrid")
+
+        var hot: usize = 0
+
+        for w in ["dup", "drop", "swap", "over", ">r", "r>", "r@", "rot", "-", "invert", "and", "or", "c@", "c!", "0<", "u<"]
+            val n = word_bytes(IMAGE, w.bytes)
+
+            hot += n
+            print(f"  $w $n")
+
+        print(f"the sixteen hot words take $hot bytes of ROM")
         return
     end if
 

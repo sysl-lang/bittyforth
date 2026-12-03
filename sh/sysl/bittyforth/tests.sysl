@@ -62,9 +62,9 @@ key_pushes()
 emit_sends()
     var m = fresh()
 
-    push(&m, 0x1241)
+    push(&m, 0x12C1)
     assert(go(&m, [T_EMIT, T_KEY]) == R_EMIT)
-    assert(emitted(&m) == 0x41)
+    assert(emitted(&m) == 0xC1)
     assert(depth(&m) == 0)
     assert(run(&m) == R_KEY)
     assert(rd(&m, V_IP) == CODE + 1)
@@ -196,7 +196,7 @@ bootstrap_tokens_return()
 ram_token_calls()
     var m = fresh()
 
-    wr(&m, V_KT, u16(FIRST))
+    wr(&m, V_KT, u16(FIRST) + 1)
     wr(&m, entry(&m, FIRST + 1), RAM + 200)
     wr8(&m, RAM + 200, T_ZEROEQ)
     wr8(&m, RAM + 201, T_EXIT)
@@ -205,7 +205,8 @@ ram_token_calls()
     assert(rd(&m, V_IP) == CODE + 1)
     assert(pop(&m) == 0xFFFF)
     assert(rd(&m, V_RP) == rd(&m, V_R0))
-    assert(entry(&m, FIRST + 1) == rd(&m, V_TBL) - 4)
+    assert(entry(&m, FIRST + 1) == rd(&m, V_TBL) - 2)
+    assert(entry(&m, FIRST + 2) == rd(&m, V_TBL) - 4)
 
 @test("a token below kt calls through the ROM table at ktbl")
 rom_token_calls()
@@ -228,9 +229,14 @@ rom_token_calls()
 escape_calls()
     var m = fresh()
 
-    wr8(&m, RAM + 200, T_ZEROEQ)
-    wr8(&m, RAM + 201, T_EXIT)
+    // The body is in ROM at 8, so the address's high byte is `exit`: a return that came back one
+    // byte short would run it and leave the return stack unbalanced.
+    rom_store[8] = T_ZEROEQ
+    rom_store[9] = T_EXIT
     push(&m, 0)
-    assert(go(&m, [ESC, u8((RAM + 200) & 0xFF), u8((RAM + 200) >> 8), T_KEY]) == R_KEY)
-    assert(pop(&m) == 0xFFFF)
+    assert(go(&m, [ESC, 8, 0, T_KEY]) == R_KEY)
+    assert(pop(&m) == 0xFFFF && depth(&m) == 0)
     assert(rd(&m, V_IP) == CODE + 3)
+    assert(rd(&m, V_RP) == rd(&m, V_R0))
+    rom_store[8] = 0
+    rom_store[9] = 0

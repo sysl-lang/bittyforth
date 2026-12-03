@@ -1,8 +1,8 @@
 module sh.sysl.bittyforth.host
 
 import sh.sysl.repl.{Done, Out, Outcome}
-import sh.sysl.bittyforth.{IMAGE, Mem, R_EMIT, R_KEY, boot, cold, emitted, give_key, image, run,
-                          run_bootstrap}
+import sh.sysl.bittyforth.{ESC, FIRST, I_INIT, I_INITLEN, I_KTBL, IMAGE, LENMASK, Mem, R_EMIT, R_KEY,
+                          boot, cold, emitted, give_key, image, rd, rd8, run, run_bootstrap, xt_of}
 import sysl.buf.{Buf, buf}
 
 // The host's side of bittyforth: building the ROM image from the Forth source, and a machine booted
@@ -95,6 +95,129 @@ build_image(source: []const u8) -> Built
 
     Built(img[0..<n], said)
 end build_image
+
+// What a ROM image is made of, word by word, and what it would weigh in the other encodings.
+struct Census
+    // Headers, and the bytes they take: link, flags and length, name, token.
+    words: usize
+    header_bytes: usize
+    // Of those, the primitives (no body) and the definitions.
+    primitives: usize
+    // Body bytes in all, and the references in them: to a primitive, to a definition (a token
+    // compiled as data after `[']` counts as a reference), and the escaped ones among them.
+    body_bytes: usize
+    prim_refs: usize
+    word_refs: usize
+    escaped: usize
+    // Inline cells (a literal or a branch offset) and the bytes of compiled strings.
+    cells: usize
+    string_bytes: usize
+    // The ROM token table, and the RAM bytes copied at boot.
+    table_bytes: usize
+    init_bytes: usize
+    total: usize
+
+// Take the census of the image `rom`.
+census(rom: []const u8) -> Census
+    val none: []u8 = [0; 0]
+    var m = Mem(rom, none, none)
+    val ktbl = rd(&m, I_KTBL)
+    val init = rd(&m, I_INIT)
+    var found: Buf[u16] = buf()
+    var h = rd(&m, init + 12)
+
+    while h != 0
+        found.push(h)
+        h = rd(&m, h)
+
+    val heads = found[..]
+
+    var c = Census(heads.len, 0, 0, 0, 0, 0, 0, 0, 0, usize(init - ktbl), usize(rd(&m, I_INITLEN)), rom.len)
+    var lit: u16 = 256
+    var branches: Buf[u16] = buf()
+    var dotq: u16 = 256
+    var tick: u16 = 256
+
+    for i in 0..<heads.len
+        val hd = heads[i]
+        val name = rom[usize(hd) + 3..<usize(hd) + 3 + usize(rd8(&m, hd + 2) & LENMASK)]
+        val t = xt_of(&m, hd)
+
+        if name == "lit".bytes then lit = t
+        if name == "?branch".bytes || name == "branch".bytes || name == "(loop)".bytes then branches.push(t)
+        if name == "(.\")".bytes then dotq = t
+        // The oldest `[']`, which reads the token after it as data.
+        if name == "[']".bytes then tick = t
+
+    for i in 0..<heads.len
+        val hd = heads[i]
+        val len = u16(rd8(&m, hd + 2) & LENMASK)
+        val from = hd + 4 + len
+        val to = if i == 0 then ktbl else heads[i - 1]
+
+        c.header_bytes += usize(4 + len)
+
+        if from == to then c.primitives += 1
+
+        c.body_bytes += usize(to - from)
+
+        var p = from
+
+        while p < to
+            val t = rd8(&m, p)
+
+            p += 1
+
+            if t == ESC
+                c.escaped += 1
+                c.word_refs += 1
+                p += 2
+            else if t < FIRST
+                c.prim_refs += 1
+            else
+                c.word_refs += 1
+
+            if u16(t) == lit
+                c.cells += 1
+                p += 2
+            else if u16(t) == dotq
+                val n = rd8(&m, p)
+
+                c.string_bytes += usize(n) + 1
+                p += u16(n) + 1
+            else if u16(t) == tick
+                val r = rd8(&m, p)
+
+                if r < FIRST then c.prim_refs += 1 else c.word_refs += 1
+
+                p += 1
+            else
+                for b in branches[..]
+                    if u16(t) == b
+                        c.cells += 1
+                        p += 2
+    c
+end census
+
+// The ROM bytes the definition `name` takes in `rom`: its header, its body and its table cell, or 0
+// when there is no such definition.
+word_bytes(rom: []const u8, name: []const u8) -> usize
+    val none: []u8 = [0; 0]
+    var m = Mem(rom, none, none)
+    var next = rd(&m, I_KTBL)
+    var h = rd(&m, rd(&m, I_INIT) + 12)
+
+    while h != 0
+        val len = usize(rd8(&m, h + 2) & LENMASK)
+
+        if rom[usize(h) + 3..<usize(h) + 3 + len] == name && rd8(&m, h + 3 + u16(len)) >= FIRST
+            return usize(next - h) + 2
+
+        next = h
+        h = rd(&m, h)
+
+    0
+end word_bytes
 
 // What the machine says to one line from the REPL: the line and its end handed over as keys, and
 // everything sent until it wants the next one.

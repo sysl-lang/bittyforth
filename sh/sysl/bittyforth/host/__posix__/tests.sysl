@@ -300,6 +300,17 @@ boot_copies_little()
 
     assert(rd(&m, I_INITLEN) == 50)
 
+@test("the census accounts for every byte of the image")
+census_adds_up()
+    val c = census(IMAGE)
+
+    assert(8 + c.header_bytes + c.body_bytes + c.table_bytes + c.init_bytes == c.total)
+    assert(c.prim_refs + c.word_refs + 2 * c.cells + c.string_bytes == c.body_bytes + 2 * c.escaped)
+    assert(c.primitives == 17 && c.escaped == 0)
+    assert(c.table_bytes == 2 * (c.words - c.primitives))
+    assert(word_bytes(IMAGE, "dup".bytes) == 4 + 3 + 3 + 2)
+    assert(word_bytes(IMAGE, "+".bytes) == 0)
+
 @test("the bootstrap marks an unknown word with ? and drops the line")
 bootstrap_unknown()
     val built = build_image("nope\n".bytes)

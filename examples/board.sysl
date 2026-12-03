@@ -1,0 +1,38 @@
+// bittyforth on a board with no heap and no operating system: the core, the ROM image, a RAM array,
+// and a UART.
+//
+//     sysl build-c examples/board.sysl --target thumb-freestanding -o board.a
+//
+// The archive exports `bittyforth_main`, and the board supplies `uart_getc` and `uart_putc` -- the
+// receive and transmit registers, waited on. The built-in words run in place from the image, which
+// is constant data; the only RAM is `ram`. Building this is the check that the core needs no
+// allocator and no capability.
+@no_alloc
+
+import sh.sysl.bittyforth.{IMAGE, Mem, R_KEY, boot, emitted, give_key, run}
+
+// The next received byte, waiting for one, or -1 when the line is down.
+extern "uart_getc" uart_getc() -> int
+extern "uart_putc" uart_putc(c: int)
+
+// All the machine's RAM: its variables, the user's dictionary and token table, an 80-byte input
+// buffer, and 32 cells for each stack.
+var ram: [1024]u8 = [0; 1024]
+
+@export("bittyforth_main")
+bittyforth_main()
+    val none: []u8 = ram[0..<0]
+    var m = Mem(IMAGE, ram[..], none)
+
+    boot(&m, 80, 32, 32)
+
+    loop
+        if run(&m) == R_KEY
+            val c = uart_getc()
+
+            if c < 0 then return
+
+            give_key(&m, u8(c))
+        else
+            uart_putc(int(emitted(&m)))
+end bittyforth_main
