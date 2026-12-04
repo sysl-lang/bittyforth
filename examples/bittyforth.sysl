@@ -44,8 +44,8 @@ main(args: []string)
         val two = c.total + refs - c.escaped - c.table_bytes - defs
         val hybrid = c.total + c.word_refs - 2 * c.escaped - c.table_bytes - defs
 
-        print(f"image ${c.total}: headers ${c.header_bytes} (${c.words} words, ${c.primitives} primitives), bodies ${c.body_bytes}, table ${c.table_bytes}, RAM copy ${c.init_bytes}")
-        print(f"references: ${c.prim_refs} to primitives, ${c.word_refs} to definitions (${c.escaped} escaped); ${c.cells} inline cells; ${c.string_bytes} string bytes")
+        print(f"image ${c.total}: headers ${c.header_bytes} (${c.words} words, ${c.primitives} without a body: sectorforth's 8 primitives, 2 I/O primitives and 5 variables, the constants 0 1 2, and the bootstrap's : ;), bodies ${c.body_bytes}, table ${c.table_bytes}, RAM copy ${c.init_bytes}")
+        print(f"references: ${c.prim_refs} to words without a body, ${c.word_refs} to definitions (${c.escaped} escaped); ${c.cells} inline cells; ${c.string_bytes} string bytes")
         print(f"one-byte tokens ${c.total}, two-byte addresses $two, hybrid $hybrid")
 
         var hot: usize = 0
@@ -58,8 +58,9 @@ main(args: []string)
 
         print(f"the sixteen hot words take $hot bytes of ROM")
 
-        // The constants: each number word's uses and ROM bytes, and every literal compiled, counted.
-        for w in ["-1", "0", "1", "2", "4", "6", "8", "255", "bl", "10", "16", "32"]
+        // The constants: each constant's uses and the ROM bytes of its definition (0 for a primitive),
+        // and every literal compiled, counted.
+        for w in ["0", "1", "2", "bl"]
             val t = token_of(IMAGE, w.bytes)
             val n = if t < 256 then c.token_uses[usize(t)] else 0
 

@@ -1,9 +1,5 @@
 : dup sp@ @ ;
-: -1 dup dup nand dup dup nand nand ;
-: 1 -1 dup + dup nand ;
-: 2 1 1 + ;
 : lit rp@ @ dup 2 + rp@ ! @ ;
-: 0 0 ;
 : invert dup nand ;
 : and nand invert ;
 : negate invert 1 + ;
@@ -20,14 +16,15 @@
 \ bittyforth's built-in words, compiled into its ROM image.
 \
 \ Part one is read by the bootstrap interpreter, sectorforth's with decimal
-\ numbers added: it compiles one after `lit` once `lit` exists, so only the
-\ words before `lit` build their constants from `-1`. It ends by
-\ starting `quit`, the outer interpreter written here in Forth, which reads
-\ part two with numbers. Nothing here writes to its own body: a built-in
-\ word's variable is a cell in RAM, handed out by `ram,`.
+\ numbers added: it compiles a number after `lit`, which is the second word
+\ here and needs only the primitive 2. It ends by starting `quit`, the outer
+\ interpreter written here in Forth, which reads part two. Nothing here
+\ writes to its own body: a built-in word's variable is a cell in RAM,
+\ handed out by `ram,`.
 \
-\ Much of part one is sectorforth's own examples/01-helloworld.f, by Cesar
-\ Blum, MIT licensed, adapted to one-byte tokens.
+\ Many of part one's early words are sectorforth's own, from its
+\ examples/01-helloworld.f by Cesar Blum, MIT licensed, adapted to one-byte
+\ tokens.
 
 : nip swap drop ;
 : 2dup over over ;
@@ -46,7 +43,6 @@
 : rot >r swap r> swap ;
 
 \ Bytes, little end first, and the token after `[']` read as data.
-: 255 255 ;
 : c@ @ 255 and ;
 : c! dup @ 255 invert and rot 255 and or swap ! ;
 : c, here @ c! here @ 1 + here ! ;

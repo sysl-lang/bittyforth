@@ -101,9 +101,10 @@ struct Census
     // Headers, and the bytes they take: link, flags and length, name, token.
     words: usize
     header_bytes: usize
-    // Of those, the primitives (no body) and the definitions.
+    // Of those, the ones without a body: sectorforth's eight primitives, its two I/O primitives and
+    // its five variables, the constants `0 1 2`, and the bootstrap's `:` and `;`.
     primitives: usize
-    // Body bytes in all, and the references in them: to a primitive, to a definition (a token
+    // Body bytes in all, and the references in them: to a word without a body, to a definition (a token
     // compiled as data after `[']` counts as a reference), and the escaped ones among them.
     body_bytes: usize
     prim_refs: usize

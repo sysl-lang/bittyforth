@@ -151,7 +151,8 @@ character_output()
 @test(". u. print in the base with a space after")
 number_output()
     assert(says("0 . -1 . 65535 u. 12345 .\n", "0 -1 65535 12345  ok\n"))
-    assert(says("hex 255 . ff . -1 u. decimal 10 .\n", "FF FF FFFF 10  ok\n"))
+    assert(says("255 hex . ff . -1 u. decimal 10 .\n", "FF FF FFFF 10  ok\n"))
+    assert(says("hex 255 . decimal\n", "255  ok\n"))
     assert(says("2 base ! 101 . -101 . decimal base ?\n", "101 -101 10  ok\n"))
     assert(says("36 base ! z . zz . decimal\n", "Z ZZ  ok\n"))
 
@@ -306,7 +307,10 @@ census_adds_up()
 
     assert(8 + c.header_bytes + c.body_bytes + c.table_bytes + c.init_bytes == c.total)
     assert(c.prim_refs + c.word_refs + 2 * c.cells + c.string_bytes == c.body_bytes + 2 * c.escaped)
-    assert(c.primitives == 17 && c.escaped == 0)
+    // Without a body: sectorforth's 8 primitives, 2 I/O primitives and 5 variables, the constants
+    // 0 1 2, and the bootstrap's : and ;.
+    assert(c.primitives == 8 + 2 + 5 + 3 + 2 && c.escaped == 0)
+    assert(c.words - c.primitives == 133)
     assert(c.table_bytes == 2 * (c.words - c.primitives))
     assert(word_bytes(IMAGE, "dup".bytes) == 4 + 3 + 3 + 2)
     assert(word_bytes(IMAGE, "+".bytes) == 0)

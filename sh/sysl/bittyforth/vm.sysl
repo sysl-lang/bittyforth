@@ -96,10 +96,14 @@ const T_STATE: u8 = 11
 const T_IN: u8 = 12
 const T_HERE: u8 = 13
 const T_LATEST: u8 = 14
-const T_COLON: u8 = 15
-const T_SEMI: u8 = 16
-const T_INTERP: u8 = 17
-const FIRST: u8 = 18
+// The constants: `lit` needs a 2 before any literal exists, and 0 and 1 are the commonest.
+const T_ZERO: u8 = 15
+const T_ONE: u8 = 16
+const T_TWO: u8 = 17
+const T_COLON: u8 = 18
+const T_SEMI: u8 = 19
+const T_INTERP: u8 = 20
+const FIRST: u8 = 21
 // A call to a definition with no token of its own: the two bytes after it are its body's address.
 const ESC: u8 = 255
 
@@ -262,6 +266,9 @@ run(m: *Mem) -> u8
             T_IN -> push(m, V_IN)
             T_HERE -> push(m, V_HERE)
             T_LATEST -> push(m, V_LATEST)
+            T_ZERO -> push(m, 0)
+            T_ONE -> push(m, 1)
+            T_TWO -> push(m, 2)
             T_COLON | T_SEMI | T_INTERP ->
                 wr8(m, V_OUT, t)
                 return R_BOOT

@@ -10,7 +10,7 @@ module sh.sysl.bittyforth
 // that image never reaches any of this, and a program that only boots one links none of it.
 
 // The primitives' names, in token order, with `;` the only immediate one.
-const NAMES: string = "exit @ ! sp@ rp@ 0= + nand key emit tib state >in here latest : ;"
+const NAMES: string = "exit @ ! sp@ rp@ 0= + nand key emit tib state >in here latest 0 1 2 : ;"
 
 // An empty machine for building an image in `m.build`: the primitives' headers, and the bootstrap
 // interpreter about to read its first line.
