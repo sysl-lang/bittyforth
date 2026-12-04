@@ -124,6 +124,25 @@ To rebuild the image after changing `kernel.fs`:
 sysl run examples/bittyforth.sysl -- --image sh/sysl/bittyforth/image.bin
 ```
 
+## What is left out
+
+Left out on purpose: `<BUILDS DOES>`, vocabularies, `FORGET`, double numbers, pictured output,
+`+LOOP`, disk and block words, `ERROR`/`MESSAGE`, user variables, the assembler and `BYE`. Each has
+its reason in [docs/design.md](docs/design.md) ("What is left out of fig-Forth, and why"); most need
+RAM or ROM that nothing in the system uses.
+
+## Tests
+
+```
+sysl test .
+```
+
+55 tests, also clean under AddressSanitizer (`SYSL_EXTRA_CFLAGS="-fsanitize=address -g" sysl test .`).
+They run Forth programs through the machine and check the output (arithmetic, control flow,
+recursion, defining words, division by zero, a full dictionary), check that the committed image is
+what the bootstrap builds from `kernel.fs` today, and check the census of the image's bytes and what
+boot copies to RAM.
+
 ## License
 
 [ISC](LICENSE). The parts adapted from sectorforth are also under [its MIT license](LICENSE-sectorforth).
