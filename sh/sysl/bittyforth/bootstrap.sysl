@@ -1,10 +1,11 @@
 module sh.sysl.bittyforth
 @no_alloc
 
-// The bootstrap: sectorforth's outer interpreter, ported. It reads a line, parses a word, finds it
-// and runs or compiles it, and it knows `:` and `;`. It knows no numbers, as sectorforth does not.
+// The bootstrap: an outer interpreter in the shape of sectorforth's. It reads a line, parses a word,
+// finds it and runs or compiles it, and it knows `:` and `;`. Unlike sectorforth's, it reads decimal
+// numbers too, compiled after `lit` once `kernel.fs` has defined it.
 //
-// It exists only to compile the Forth source of the real outer interpreter (`forth/kernel.fs`),
+// It exists only to compile the Forth source of the real outer interpreter (`kernel.fs`),
 // which then takes over for good, and to write the ROM image of the result. A machine booted from
 // that image never reaches any of this, and a program that only boots one links none of it.
 

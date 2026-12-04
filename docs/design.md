@@ -1,10 +1,23 @@
 # bittyforth's design
 
 bittyforth is a Forth of the 1970s kind that fits in about 4 K of ROM: the sysl core plus the image
-of its built-in words. Memory is the only thing it optimises; speed does not matter. It starts from
-[sectorforth](https://github.com/cesarblum/sectorforth) by Cesar Blum (MIT): sectorforth's eight
-primitives, its variables and its bootstrap interpreter are ported to sysl. Every other built-in
-word is written in Forth, and those words run in place from ROM.
+of its built-in words. Memory is the only thing it optimises; speed does not matter.
+
+**Where it comes from.** The primitive set and the shape of the bootstrap come from
+[sectorforth](https://github.com/cesarblum/sectorforth) by Cesar Blum (MIT; the notice is in
+`LICENSE-sectorforth`). The primitives are sectorforth's eight plus `key` and `emit`, with its
+variables. The bootstrap is an outer interpreter that knows `:` and `;` and is just enough to
+compile the first Forth. Some of `kernel.fs`'s early words are adapted from sectorforth's examples.
+
+**Where it differs.** It is not a straight port:
+
+- it is written in sysl, so it runs on any target sysl builds for;
+- it is token-threaded, with one-byte tokens, chosen by measurement (below);
+- the built-in words are a ROM image that runs in place, and only 50 bytes are copied to RAM at boot;
+- the caller sizes the RAM, the input buffer and both stacks;
+- 138 Forth words are built on the ten primitives, including a whole outer interpreter in Forth;
+- the bootstrap runs only on the host, and it parses decimal numbers, which sectorforth's does not;
+- it takes 4294 bytes of ROM in all.
 
 ## The two parts
 
@@ -73,24 +86,24 @@ A definition's body is a run of 1-byte tokens:
 Inline data is little-endian: a literal or a branch offset after `lit`, `?branch`, `branch` or
 `(loop)` is 2 bytes, and a string after `(.")` is a count followed by its bytes.
 
-**The choice was made by measuring the real word set** (`bittyforth --census`). The image holds 158
-headers: 17 primitives and 141 definitions. Their bodies make 1350 references: 478 to primitives
-and 872 to definitions. They also hold 118 inline cells and 28 bytes of strings.
+**The choice was made by measuring the real word set** (`bittyforth --census`). The image holds 155
+headers: 17 primitives and 138 definitions. Their bodies make 1286 references: 440 to primitives
+and 846 to definitions. They also hold 133 inline cells and 28 bytes of strings.
 
 | encoding | ROM image |
 |---|---|
-| **1-byte tokens through a table, with an escape (chosen)** | **3155** |
-| primitives in 1 byte, definitions as 2-byte addresses | 3604 |
-| 2-byte addresses throughout (sectorforth's direct threading) | 4082 |
+| **1-byte tokens through a table, with an escape (chosen)** | **3100** |
+| primitives in 1 byte, definitions as 2-byte addresses | 3532 |
+| 2-byte addresses throughout (sectorforth's direct threading) | 3972 |
 
-The table costs 2 bytes for each definition (282 bytes). The header's token byte costs another 141.
-In return, every one of the 872 calls saves a byte. With only eight real primitives, nearly two
-references in three are calls to definitions, so 1-byte tokens win by 927 bytes over 2-byte
+The table costs 2 bytes for each definition (276 bytes). The header's token byte costs another 138.
+In return, every one of the 846 calls saves a byte. With so few real primitives, about two
+references in three are calls to definitions, so 1-byte tokens win by 872 bytes over 2-byte
 addresses.
 
 ## The primitives, and why each cannot be Forth
 
-This is sectorforth's set, with nothing added.
+This is sectorforth's set (its eight, `key`, `emit` and its variables), with nothing added.
 
 | primitive | why it cannot be Forth |
 |---|---|
@@ -101,7 +114,7 @@ This is sectorforth's set, with nothing added.
 | `nand` | the only bitwise operation; `+` cannot clear a bit |
 | `exit` | returning needs the inner interpreter; a Forth `exit` would itself need to return |
 | `key` `emit` | the only way to reach the world outside the machine |
-| `tib` `state` `>in` `here` `latest` | sectorforth's variables. **These could be Forth**: `-1` can be built from any stack value (`dup dup nand dup dup nand nand`), and any address from that by arithmetic. As Forth words they would cost about 6 bytes of image each, against about 8 bytes of thumb code each as one shared case in sysl. That is roughly even, so they are kept as sectorforth has them. The rest of the machine's variables are reached by arithmetic from these (`ntok` is `here 8 +`). |
+| `tib` `state` `>in` `here` `latest` | sectorforth's variables. **These could be Forth**: `-1` can be built from any stack value (`dup dup nand dup dup nand nand`), and any address from that by arithmetic. As Forth words they would cost about 6 bytes of image each, against about 8 bytes of thumb code each as one shared case in sysl. That is roughly even, so they are kept as sectorforth has them. The rest of the machine's variables are constants in `kernel.fs` (`: ntok 32786 ;`). |
 
 `lit`, `branch`, `?branch`, `>r`, `r>`, `execute` and the loop words are all Forth, as in
 sectorforth's examples. They work by reading and rewriting the return stack through `rp@`.
@@ -110,17 +123,21 @@ sectorforth's examples. They work by reading and rewriting the return stack thro
 
 Sectorforth's assembly also holds an outer interpreter. bittyforth ports it to sysl as
 `bootstrap.sysl`. It reads a line, parses a word, finds it, and either runs or compiles it. It has
-`:` and `;`. Like sectorforth's, it has no numbers.
+`:` and `;`. Unlike sectorforth's, it also reads decimal numbers. In interpretation state it pushes
+a number. Once `lit` is defined, it compiles a number as `lit` followed by the cell. Before that, a
+number inside a definition is an unknown word.
 
 | piece | why it cannot be Forth yet |
 |---|---|
 | line reading and word parsing (`token`) | until it exists, nothing can read Forth source |
 | dictionary search (`find`) | a word cannot be found by a word not yet defined |
+| decimal numbers | the Forth `number?` needs `*`, `base` and the control words, which are themselves written with numbers |
 | `:` and `;` | the first definitions need something to define them |
 | the interpret loop | something has to run the first definitions |
 
-`kernel.fs` part one is compiled by this bootstrap, sectorforth-style: every constant is built from
-`-1`. It ends by defining a whole outer interpreter in Forth (`name`, `find`, `number?`,
+`kernel.fs` part one is compiled by this bootstrap. Only the four words before `lit` (`dup -1 1 2`)
+build their values sectorforth's way, from `dup dup nand`. Everything after them is written with
+plain numbers. Part one ends by defining a whole outer interpreter in Forth (`name`, `find`, `number?`,
 `interpret`, `quit`, and Forth versions of `:` and `;`). Then it starts `quit`, which reads part two
 with numbers and never returns. **From then on the sysl bootstrap is never used again.** The ROM
 image starts at `quit`, so a machine booted from it never reaches the bootstrap. The three bootstrap
@@ -131,14 +148,17 @@ image does not link any of the bootstrap. Measured with `sysl build-c --target t
 | core | thumb code |
 |---|---|
 | booting from the image (`examples/board.sysl`) | 1194 |
-| also building from source on the board (`cold` + `run_bootstrap`) | 2680 |
+| also building from source on the board (`cold` + `run_bootstrap`) | 2870 |
 
-So dropping the bootstrap saves 1486 bytes of code, and the ROM build already does it. The Forth
-outer interpreter that replaces it would have to exist anyway, because the bootstrap knows no numbers.
+So the bootstrap is 1676 bytes of code, number parsing included, and the ROM build already leaves
+it out. Parsing numbers there therefore costs no ROM. Without it, part one would build every
+constant from `-1` (`lit [ 8 2* 2* , ]` for 32). Measured on the whole kernel, that version's image
+is 55 bytes larger (3155) and harder to read. The Forth outer interpreter has to exist anyway,
+because the machine booted from ROM has no other.
 
 ## The Forth words
 
-There are 141 definitions in `kernel.fs`. Four names are defined twice: the sectorforth-style `[']`
+There are 138 definitions in `kernel.fs`. Two names are defined twice: the sectorforth-style `[']`
 and a compile-only `."` in part one, and the standard immediate ones at the end. `:` and `;` are
 also Forth versions of the bootstrap primitives.
 
@@ -152,7 +172,12 @@ also Forth versions of the bootstrap primitives.
 - **The outer interpreter:** `quit query accept interpret name parse find number? digit header`
 - **Internals, visible as in fig-Forth:** `lit branch ?branch (do) (loop) (.") >rexit source? ch +in
   same name= >xt immediate? entry hide reveal undefined abort ?stack ?full ram, rhere ntok tbl kt s0
-  r0 tibn #tib xbuf 'quit`, plus sectorforth's numbers `-1 0 1 2 4 6 8 255`
+  r0 tibn #tib xbuf 'quit`
+- **Constant words:** `-1 0 1 2 255`, plus `bl` above. A constant word costs its header, body and
+  table cell, about 11–16 bytes, and saves 2 bytes at each use over a 3-byte `lit` cell. So a
+  constant is a word only where it is used often enough to pay: `0` 16 times, `1` 11, `2` 25 and
+  `255` 9. `-1` (4 uses) stays because `1` and `lit` are built from it before numbers can be
+  compiled. `bl` (4 uses) stays because it is a fig-Forth word. Any other number is a literal.
 
 Names are lower case, as sectorforth's are, and are matched exactly. `here` is the dictionary
 pointer's variable, as it is in sectorforth (fig-Forth's `DP`), so `here @` is fig-Forth's `HERE`.
@@ -195,9 +220,9 @@ than that.
 
 | | bytes |
 |---|---|
-| ROM image (`image.bin`) | 3155: headers 1201, bodies 1614, ROM token table 282, RAM's first bytes 50, image header 8 |
+| ROM image (`image.bin`) | 3100: headers 1186, bodies 1580, ROM token table 276, RAM's first bytes 50, image header 8 |
 | core code, thumb, `-Oz` (`examples/board.sysl`, including the compiler's runtime helpers) | 1194 |
-| **ROM in all** | **4349**, against about 8 K for fig-Forth |
+| **ROM in all** | **4294**, against about 8 K for fig-Forth |
 | RAM, the board example | 1024: variables 50, input buffer 80, data stack 64, return stack 64, user dictionary and token table 766 |
 
 The smallest RAM the tests run is 512 bytes, which leaves 254 bytes for user definitions (80 of them
@@ -209,7 +234,7 @@ held in reserve).
 comparison of the high byte, and the stack operations are a pointer in zero page.
 
 **Promoting hot words to sysl.** The sixteen hottest Forth words (`dup drop swap over >r r> r@ rot
-- invert and or c@ c! 0< u<`) take 248 bytes of ROM, counting headers, bodies and table cells. As
+- invert and or c@ c! 0< u<`) take 250 bytes of ROM, counting headers, bodies and table cells. As
 primitives they would keep their headers, about 100 bytes, and save the bodies and table cells,
 about 150 bytes. Each would add a case to the dispatch at about 30 bytes of thumb, so about 480
 bytes. **The total would grow by about 330 bytes.** Promotion buys only speed, which is not a goal,

@@ -1,5 +1,5 @@
-// bittyforth -- a 1970s-style Forth in a few K of ROM: sectorforth's primitives and bootstrap, ported
-// to sysl, with every other built-in word written in Forth and run in place from ROM.
+// bittyforth -- a 1970s-style Forth in a few K of ROM: sectorforth's primitive set in sysl, with
+// every other built-in word written in Forth and run in place from ROM.
 //
 // - `sh.sysl.bittyforth` -- the core: the inner interpreter and the primitives over a ROM image and a
 //   RAM array, the bootstrap that builds the image, and the image itself. It is `@no_alloc` and

@@ -1,8 +1,8 @@
 # bittyforth
 
 A Forth of the 1970s kind in about 4 K of ROM, for [sysl](https://github.com/sysl-lang/sysl). It
-fits in half the ROM fig-Forth needed. The sysl core holds sectorforth's eight primitives and the
-inner interpreter. Every other built-in word is Forth, and those words run in place from ROM.
+fits in half the ROM fig-Forth needed. The sysl core holds ten primitives and the inner
+interpreter. Every other built-in word is Forth, and those words run in place from ROM.
 
 ```
 $ bittyforth
@@ -31,10 +31,25 @@ foo
 foo ?
 ```
 
-It is built on [sectorforth](https://github.com/cesarblum/sectorforth) by Cesar Blum. sectorforth's
-primitives (`@ ! sp@ rp@ 0= + nand exit key emit`), its variables and its bootstrap interpreter are
-ported to sysl, and much of `kernel.fs` part one is adapted from sectorforth's examples. sectorforth
-is MIT licensed; its notice is in [LICENSE-sectorforth](LICENSE-sectorforth).
+bittyforth's primitive set and the shape of its bootstrap come from
+[sectorforth](https://github.com/cesarblum/sectorforth) by Cesar Blum. The primitives are
+`@ ! sp@ rp@ 0= + nand exit key emit`, with sectorforth's variables `tib state >in here latest`.
+The bootstrap is an outer interpreter that knows `:` and `;` and is just enough to compile the
+first Forth. Some of `kernel.fs`'s early words are adapted from sectorforth's examples. sectorforth
+is MIT licensed, and its notice is in [LICENSE-sectorforth](LICENSE-sectorforth).
+
+It is not a straight port. bittyforth differs in these ways:
+
+- It is written in sysl rather than x86 assembly, so it runs on any target sysl builds for.
+- It is token-threaded: a call is one byte. On this word set that is 872 bytes smaller than
+  sectorforth's two-byte addresses.
+- The built-in words are a ROM image that runs in place. Only 50 bytes are copied to RAM at boot.
+- The caller sizes the RAM, the input buffer and both stacks.
+- 138 built-in words are Forth, built on the ten primitives. They include the whole outer
+  interpreter: parsing, dictionary search, number conversion, `:`, `;` and `quit`.
+- The bootstrap runs only on the host, where it builds the image. It parses decimal numbers, so the
+  Forth source is written with plain literals. It adds nothing to the ROM.
+- It takes 4294 bytes of ROM in all: a 3100-byte image and 1194 bytes of thumb code.
 
 ## Using it
 
@@ -75,7 +90,7 @@ thumb-freestanding` builds it into an archive whose only undefined symbols are `
 ```
 sh/sysl/bittyforth/
     vm.sysl            the inner interpreter, the primitives, the ROM and RAM memory map, boot
-    bootstrap.sysl     sectorforth's outer interpreter, ported: builds the image from source
+    bootstrap.sysl     an outer interpreter in sectorforth's shape, with numbers: builds the image
     kernel.fs          every other built-in word, in Forth
     image.sysl         the ROM image, embedded from image.bin
     host/__posix__/    building the image, the census of its bytes, a machine fed line by line
@@ -89,13 +104,13 @@ docs/design.md         the memory map, the token encoding, the primitives, what 
 
 | | bytes |
 |---|---|
-| ROM image: the built-in words' headers, bodies and token table, and 50 bytes of RAM's initial contents | 3155 |
+| ROM image: the built-in words' headers, bodies and token table, and 50 bytes of RAM's initial contents | 3100 |
 | core code (`build-c --target thumb-freestanding -Oz`) | 1194 |
-| **ROM in all** | **4349** (fig-Forth: about 8 K) |
+| **ROM in all** | **4294** (fig-Forth: about 8 K) |
 | copied from ROM to RAM at boot | 50 |
 | RAM in the board example: variables 50, input buffer 80, two 32-cell stacks 128, user dictionary 766 | 1024 |
 
-Each built-in word is called by a one-byte token. On this word set that is 927 bytes smaller than
+Each built-in word is called by a one-byte token. On this word set that is 872 bytes smaller than
 two-byte addresses (`bittyforth --census` shows the count, and `docs/design.md` explains it).
 
 To rebuild the image after changing `kernel.fs`:
