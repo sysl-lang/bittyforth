@@ -70,7 +70,7 @@ system:
 
 ```
 dependencies {
-  bittyforth { git = "github.com/sysl-lang/bittyforth", version = "0.1.0" }
+  bittyforth { git = "github.com/sysl-lang/bittyforth", version = "0.1.1" }
 }
 ```
 
