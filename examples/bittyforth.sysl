@@ -24,13 +24,13 @@ main(args: []string)
 
         if img.len == 0
             putbytes(built.said)
-            print("bittyforth: the Forth source did not build")
+            println("bittyforth: the Forth source did not build")
             exit(1)
 
         write_bytes(args[2], img) match
-            Ok(_) -> print(f"bittyforth: ${img.len} bytes")
+            Ok(_) -> println(f"bittyforth: ${img.len} bytes")
             Err(e) ->
-                print(f"bittyforth: cannot write ${args[2]}: $e")
+                println(f"bittyforth: cannot write ${args[2]}: $e")
                 exit(1)
         return
     end if
@@ -44,9 +44,9 @@ main(args: []string)
         val two = c.total + refs - c.escaped - c.table_bytes - defs
         val hybrid = c.total + c.word_refs - 2 * c.escaped - c.table_bytes - defs
 
-        print(f"image ${c.total}: headers ${c.header_bytes} (${c.words} words, ${c.primitives} without a body: sectorforth's 8 primitives, 2 I/O primitives and 5 variables, the constants 0 1 2, and the bootstrap's : ;), bodies ${c.body_bytes}, table ${c.table_bytes}, RAM copy ${c.init_bytes}")
-        print(f"references: ${c.prim_refs} to words without a body, ${c.word_refs} to definitions (${c.escaped} escaped); ${c.cells} inline cells; ${c.string_bytes} string bytes")
-        print(f"one-byte tokens ${c.total}, two-byte addresses $two, hybrid $hybrid")
+        println(f"image ${c.total}: headers ${c.header_bytes} (${c.words} words, ${c.primitives} without a body: sectorforth's 8 primitives, 2 I/O primitives and 5 variables, the constants 0 1 2, and the bootstrap's : ;), bodies ${c.body_bytes}, table ${c.table_bytes}, RAM copy ${c.init_bytes}")
+        println(f"references: ${c.prim_refs} to words without a body, ${c.word_refs} to definitions (${c.escaped} escaped); ${c.cells} inline cells; ${c.string_bytes} string bytes")
+        println(f"one-byte tokens ${c.total}, two-byte addresses $two, hybrid $hybrid")
 
         var hot: usize = 0
 
@@ -54,9 +54,9 @@ main(args: []string)
             val n = word_bytes(IMAGE, w.bytes)
 
             hot += n
-            print(f"  $w $n")
+            println(f"  $w $n")
 
-        print(f"the sixteen hot words take $hot bytes of ROM")
+        println(f"the sixteen hot words take $hot bytes of ROM")
 
         // The constants: each constant's uses and the ROM bytes of its definition (0 for a primitive),
         // and every literal compiled, counted.
@@ -64,7 +64,7 @@ main(args: []string)
             val t = token_of(IMAGE, w.bytes)
             val n = if t < 256 then c.token_uses[usize(t)] else 0
 
-            print(f"  word $w: $n uses, ${word_bytes(IMAGE, w.bytes)} bytes")
+            println(f"  word $w: $n uses, ${word_bytes(IMAGE, w.bytes)} bytes")
 
         var seen: Buf[u16] = buf()
 
@@ -82,7 +82,7 @@ main(args: []string)
                 for x in c.literals
                     if x == v then n += 1
 
-                print(f"  literal ${i16.wrap(v)}: $n")
+                println(f"  literal ${i16.wrap(v)}: $n")
         return
     end if
 
@@ -93,7 +93,7 @@ main(args: []string)
             var c = config("")
 
             c.history_file = home_file(".bittyforth_history")
-            print("bittyforth -- Ctrl-D to leave")
+            println("bittyforth -- Ctrl-D to leave")
             repl(c, (line, out) -> eval_line(&mc, line, out))
         else
             var input = stdin()
@@ -106,6 +106,6 @@ main(args: []string)
         read_bytes(args[i]) match
             Ok(text) -> putbytes(answer(&mc, text))
             Err(e) ->
-                print(f"bittyforth: cannot read ${args[i]}: $e")
+                println(f"bittyforth: cannot read ${args[i]}: $e")
                 exit(1)
 end main

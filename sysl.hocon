@@ -10,8 +10,8 @@
 
 package {
   name    = "bittyforth"
-  version = "0.1.1"
-  sysl    = "0.14.10"
+  version = "0.1.2"
+  sysl    = "0.19.0"
 }
 
 dependencies {

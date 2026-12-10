@@ -10,11 +10,11 @@ import sysl.buf.{Buf, buf}
 private shown(got: []const u8, expected: string) -> bool
     if got == expected.bytes then return true
 
-    print("expected:")
+    println("expected:")
     putbytes(expected.bytes)
-    print("got:")
+    println("got:")
     putbytes(got)
-    print("")
+    println("")
     false
 
 // What a fresh machine of `s` says to `input`.
